@@ -40,6 +40,13 @@ namespace FICCT.Jugador
         public bool ControlHabilitado { get; set; } = true;
         /// <summary>Cuerpo inerte (muerto): ignora toda entrada, no se agacha ni toca la cámara; solo cae por gravedad.</summary>
         public bool Inerte { get; set; }
+        /// <summary>Un menú (pantalla de inicio / resultados) necesita el cursor: no se vuelve a bloquear al hacer clic.</summary>
+        public bool CursorLibre
+        {
+            get => _cursorLibre;
+            set { _cursorLibre = value; BloquearCursor(!value); }
+        }
+        bool _cursorLibre;
         public bool Agachado { get; private set; }
         public bool Corriendo { get; private set; }
         public bool EnSuelo => _cc != null && _cc.isGrounded;
@@ -110,7 +117,7 @@ namespace FICCT.Jugador
             _pitch = 0f;
             _alturaActual = alturaDePie;
             AplicarAltura();
-            BloquearCursor(true);
+            BloquearCursor(!_cursorLibre);
         }
 
         void Update()
@@ -124,13 +131,18 @@ namespace FICCT.Jugador
         // ------------------------------------------------------------------ cursor
         void ManejarCursor()
         {
+            if (_cursorLibre)
+            {
+                if (Cursor.lockState != CursorLockMode.None) BloquearCursor(false);
+                return;
+            }
             var kb = Keyboard.current;
             var mouse = Mouse.current;
             if (kb != null && kb.escapeKey.wasPressedThisFrame) BloquearCursor(false);
             else if (mouse != null && mouse.leftButton.wasPressedThisFrame && Cursor.lockState != CursorLockMode.Locked) BloquearCursor(true);
         }
 
-        void OnApplicationFocus(bool foco) { if (foco && isActiveAndEnabled) BloquearCursor(true); }
+        void OnApplicationFocus(bool foco) { if (foco && isActiveAndEnabled) BloquearCursor(!_cursorLibre); }
 
         public static void BloquearCursor(bool bloquear)
         {

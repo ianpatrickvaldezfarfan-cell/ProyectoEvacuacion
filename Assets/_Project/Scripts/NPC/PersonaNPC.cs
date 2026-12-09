@@ -116,7 +116,7 @@ namespace FICCT.NPC
 
             if (_gm != null)
             {
-                _gm.RegistrarPersona(rol == RolNPC.Atrapado);
+                _gm.RegistrarPersona(rol == RolNPC.Atrapado, rol == RolNPC.Desorientado);
                 _gm.OnEmergenciaIniciada += AlIniciarEmergencia;
                 _gm.OnSalidaBloqueada += AlBloqueo;
                 _suscrito = true;

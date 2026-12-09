@@ -9,6 +9,7 @@ using FICCT.Emergencia;
 using FICCT.Interaccion;
 using FICCT.Jugador;
 using FICCT.NPC;
+using FICCT.UI;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -95,6 +96,8 @@ namespace FICCT.EditorTools
             if (t.Find("Iluminacion") == null) Hijo(t, "Iluminacion").AddComponent<SistemaIluminacion>();
             AsegurarPostProceso(t);
             AplicarAnochecer(esc, false);
+            // Pantallas de inicio y resultados (uGUI construida en tiempo de ejecución).
+            if (t.Find("Pantallas") == null) Hijo(t, "Pantallas").AddComponent<PantallasSimulacro>();
 
             // Componentes del jugador que se agregaron después (vida, extintor en la mano).
             var jug = t.Find("Jugador");

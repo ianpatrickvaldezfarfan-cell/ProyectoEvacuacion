@@ -28,6 +28,10 @@
 //   por GeneradorSenales). Iluminación: cada sala interior tiene un hijo "Iluminacion" con luminarias "Lampara_*"
 //   (renderer "Tubo" emisivo) y focos "Luz_Techo_*" (Spot hacia abajo); las luces de emergencia "LuzEmergencia_*"
 //   (hijos "Luz" apagada y "Lente") van en pasillos, halls, escalera y salidas. Las enciende/apaga el gameplay.
+//   Letreros con texto ("Cartel_*", "Letrero_PuntoEncuentro"): "Placa" (caja) + "Texto" (TextMeshPro 3D) a 1 cm de
+//   la cara frontal; los de doble cara llevan además "Texto_Atras" girado 180°. El texto usa el material
+//   Texto_Letreros (Shader Graph "TMP_SDF-URP Unlit": ZTest LEqual, solo cara frontal) para que no atraviese nada.
+//   Requiere los TMP Essential Resources (Assets/TextMesh Pro).
 //
 // REGLA IMPORTANTE: el builder SOLO borra y regenera el objeto raíz "FICCT_Edificio" (y su NavMesh). Nada más de la
 // escena se toca. Todo lo de gameplay (jugador, GameManager, alarma, NPCs, fuegos...) va bajo la raíz "Gameplay" y
@@ -37,6 +41,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using TMPro;
 using Unity.AI.Navigation;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -261,6 +266,7 @@ namespace FICCT.EditorTools
             mLuzEmergenciaCaja = Mat("LuzEmergencia_Caja", new Color(0.93f, 0.93f, 0.90f));
             mLuzEmergenciaLente = Mat("LuzEmergencia_Lente", new Color(0.95f, 0.92f, 0.80f), 0f, 0.9f, false, Color.black); // la emisión la pone el runtime
             CrearMaterialesSenales();
+            CrearMaterialTexto();
         }
 
         // =====================================================================
@@ -488,36 +494,104 @@ namespace FICCT.EditorTools
             Caja(n, p, V((x0 + x1) / 2f, yTop - EspesorLosa / 2f, (z0 + z1) / 2f), V(x1 - x0, EspesorLosa, z1 - z0), m ?? mPiso);
         }
 
+        // ---------------------------------------------------------------------
+        //  Letreros con texto: placa (caja) + TextMeshPro 3D pegado a cada cara.
+        //  El texto usa el shader "TMP_SDF-URP Unlit" (Shader Graph de TMP para URP): ZTest LEqual y solo
+        //  cara frontal, así no se ve a través de la placa ni de los muros (el TextMesh legacy usaba un
+        //  shader de GUI con ZTest Always y se dibujaba encima de todo).
+        // ---------------------------------------------------------------------
+        public const string RutaFuenteTMP = "Assets/TextMesh Pro/Resources/Fonts & Materials/LiberationSans SDF.asset";
+        public const string ShaderTextoTMP = "TextMeshPro/SRP/TMP_SDF-URP Unlit";
+        public const string RutaMaterialTexto = CarpetaMateriales + "/Texto_Letreros.mat";
+        /// <summary>Separación entre la cara de la placa y su texto (m).</summary>
+        public const float SeparacionTexto = 0.01f;
+        static TMP_FontAsset _fuenteLetreros;
+        static Material _matTextoLetreros;
+
+        static void CrearMaterialTexto()
+        {
+            _matTextoLetreros = null;
+            _fuenteLetreros = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(RutaFuenteTMP);
+            if (_fuenteLetreros == null)
+            {
+                Debug.LogError("[FICCT] Faltan los TMP Essential Resources (Window > TextMeshPro > Import TMP Essential Resources). " +
+                               "Los letreros quedarán sin texto.");
+                return;
+            }
+            var shader = Shader.Find(ShaderTextoTMP);
+            if (shader == null) Debug.LogError("[FICCT] No se encontró el shader '" + ShaderTextoTMP + "'.");
+            var m = AssetDatabase.LoadAssetAtPath<Material>(RutaMaterialTexto);
+            if (m == null)
+            {
+                m = new Material(_fuenteLetreros.material);
+                if (shader != null) m.shader = shader;
+                m.name = "Texto_Letreros";
+                AssetDatabase.CreateAsset(m, RutaMaterialTexto);
+            }
+            else
+            {
+                if (shader != null && m.shader != shader) m.shader = shader;
+                m.SetTexture("_MainTex", _fuenteLetreros.material.GetTexture("_MainTex"));
+            }
+            // El Shader Graph de TMP trae contornos de colores (cian/azul) y sombra: aunque su ancho sea 0 tiñen el
+            // borde de las letras. Los letreros van con texto liso.
+            foreach (var p in new[] { "_OutlineColor1", "_OutlineColor2", "_OutlineColor3", "_UnderlayColor" })
+                if (m.HasProperty(p)) m.SetColor(p, Color.clear);
+            EditorUtility.SetDirty(m);
+            _matTextoLetreros = m;
+        }
+
+        /// <summary>
+        /// Placa de ancho × alto × grosor mirando hacia 'haciaLector' con el texto en esa cara.
+        /// dobleCara = también un texto en la cara trasera (girado 180°, se lee bien desde atrás).
+        /// </summary>
         static void Letrero(Transform padre, string nombre, string texto, Vector3 pos, Vector3 haciaLector, Material placa, Color colorTexto,
-            float ancho = 0.7f, float alto = 0.22f)
+            float ancho = 0.7f, float alto = 0.22f, bool dobleCara = false, float grosor = 0.02f)
         {
             var g = new GameObject(nombre);
             g.transform.SetParent(padre, false);
             g.transform.position = pos;
+            // +Z local apunta hacia la placa (lejos del lector): la cara frontal es la de -Z.
             g.transform.rotation = Quaternion.LookRotation(-haciaLector.normalized, Vector3.up);
-            var pl = Caja("Placa", g.transform, pos, V(ancho, alto, 0.02f), placa, false);
+            var pl = Caja("Placa", g.transform, pos, V(ancho, alto, grosor), placa, false);
             pl.transform.localRotation = Quaternion.identity;
             pl.transform.localPosition = Vector3.zero;
 
-            var txt = new GameObject("Texto");
-            txt.transform.SetParent(g.transform, false);
-            txt.transform.localPosition = V(0, 0, -0.015f);
-            var tm = txt.AddComponent<TextMesh>();
-            tm.text = texto;
-            tm.anchor = TextAnchor.MiddleCenter;
-            tm.alignment = TextAlignment.Center;
-            tm.fontSize = 64;
-            float altoTexto = alto * 0.55f;
-            float porAncho = ancho * 0.92f / Mathf.Max(1, texto.Length * 0.58f);
-            altoTexto = Mathf.Min(altoTexto, porAncho);
-            tm.characterSize = altoTexto * 10f / tm.fontSize;
-            tm.color = colorTexto;
-            var fuente = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            if (fuente != null)
-            {
-                tm.font = fuente;
-                txt.GetComponent<MeshRenderer>().sharedMaterial = fuente.material;
-            }
+            float z = grosor / 2f + SeparacionTexto;
+            TextoLetrero(g.transform, "Texto", texto, -z, false, ancho, alto, colorTexto);
+            if (dobleCara) TextoLetrero(g.transform, "Texto_Atras", texto, z, true, ancho, alto, colorTexto);
+        }
+
+        static void TextoLetrero(Transform placa, string nombre, string texto, float z, bool atras, float ancho, float alto, Color color)
+        {
+            var go = new GameObject(nombre, typeof(RectTransform));
+            go.transform.SetParent(placa, false);
+            var rt = (RectTransform)go.transform;
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.sizeDelta = new Vector2(ancho * 0.9f, alto * 0.78f);
+            rt.localPosition = V(0, 0, z);
+            // El texto de TMP se lee mirando hacia su +Z: el de atrás se gira 180° en Y.
+            rt.localRotation = atras ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity;
+
+            var tmp = go.AddComponent<TextMeshPro>();
+            if (_fuenteLetreros != null) tmp.font = _fuenteLetreros;
+            if (_matTextoLetreros != null) tmp.fontSharedMaterial = _matTextoLetreros;
+            tmp.text = texto;
+            tmp.color = color;
+            tmp.fontStyle = FontStyles.Bold;
+            tmp.alignment = TextAlignmentOptions.Center;
+            tmp.textWrappingMode = TextWrappingModes.NoWrap;
+            tmp.overflowMode = TextOverflowModes.Overflow;
+            tmp.enableAutoSizing = true;
+            tmp.fontSizeMin = 0.05f;
+            tmp.fontSizeMax = 24f;
+            tmp.margin = Vector4.zero;
+            var mr = go.GetComponent<MeshRenderer>();
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            mr.lightProbeUsage = LightProbeUsage.Off;
+            mr.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            tmp.ForceMeshUpdate();
         }
 
         // ---------------------------------------------------------------------
@@ -1500,10 +1574,12 @@ namespace FICCT.EditorTools
 
             // Letrero "PUNTO DE ENCUENTRO"
             float lx = z.xMax + 1.0f, lz = z.center.y;
-            Caja("Poste_Letrero", pe.Muebles, V(lx, 1.1f, lz - 0.8f), V(0.1f, 2.2f, 0.1f), mMetal);
-            Caja("Poste_Letrero", pe.Muebles, V(lx, 1.1f, lz + 0.8f), V(0.1f, 2.2f, 0.1f), mMetal);
-            Letrero(pe.T, "Letrero_PuntoEncuentro", "PUNTO DE ENCUENTRO", V(lx, 2.0f, lz), Vector3.right, mZonaEncuentro, Color.white, 2.0f, 0.5f);
-            Letrero(pe.T, "Letrero_PuntoEncuentro_Atras", "PUNTO DE ENCUENTRO", V(lx - 0.03f, 2.0f, lz), Vector3.left, mZonaEncuentro, Color.white, 2.0f, 0.5f);
+            // Una sola placa con texto en las dos caras; los postes la enmarcan por los lados (no tapan el texto).
+            const float anchoPE = 2.0f, altoPE = 0.8f;
+            foreach (float lado in new[] { -1f, 1f })
+                Caja("Poste_Letrero", pe.Muebles, V(lx, 1.25f, lz + lado * (anchoPE / 2f + 0.05f)), V(0.1f, 2.5f, 0.1f), mMetal);
+            Letrero(pe.T, "Letrero_PuntoEncuentro", "PUNTO DE\nENCUENTRO", V(lx, 2.0f, lz), Vector3.right, mZonaEncuentro, Color.white,
+                anchoPE, altoPE, dobleCara: true, grosor: 0.04f);
 
             // Sirena exterior (más suave) en un poste junto a la zona, mirando al edificio
             float sz = z.yMin - 0.6f;

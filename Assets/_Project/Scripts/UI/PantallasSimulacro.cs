@@ -1,0 +1,445 @@
+using System.Collections;
+using FICCT.Core;
+using FICCT.Jugador;
+using TMPro;
+using UnityEngine;
+using UnityEngine.Events;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem.UI;
+using UnityEngine.SceneManagement;
+using UnityEngine.UI;
+
+namespace FICCT.UI
+{
+    /// <summary>
+    /// Pantalla de inicio (título, controles, "Comenzar") y pantalla de resultados (requisito 3), hechas con uGUI +
+    /// TextMeshPro y construidas por código en Awake (no dependen de prefabs).
+    /// Mientras una pantalla está visible el juego queda en pausa: Time.timeScale = 0, audio en pausa,
+    /// GameManager.Pausado, sin control del jugador, cursor libre y HUD (IMGUI) oculto.
+    /// "Reiniciar" recarga la escena sin volver a mostrar la portada; "Salir" cierra el juego (o sale de Play en el editor).
+    /// </summary>
+    [DefaultExecutionOrder(-50)]
+    public class PantallasSimulacro : MonoBehaviour
+    {
+        public enum Pantalla { Ninguna, Inicio, Resultados }
+
+        [Tooltip("Mostrar la portada al empezar (al reiniciar desde los resultados no se vuelve a mostrar).")]
+        public bool mostrarInicio = true;
+        [Tooltip("Segundos (reales) entre la muerte del jugador y la pantalla de resultados: se ve la caída.")]
+        [Min(0)] public float esperaTrasMuerte = 2.5f;
+        [Tooltip("Segundos (reales) entre el fin de la evacuación y la pantalla de resultados.")]
+        [Min(0)] public float esperaTrasFin = 1f;
+
+        public Pantalla Actual { get; private set; } = Pantalla.Ninguna;
+        public bool Pausado { get; private set; }
+
+        // Para las pruebas automáticas.
+        public Button BotonComenzar { get; private set; }
+        public Button BotonReiniciar { get; private set; }
+        public Button BotonSalir { get; private set; }
+        public TextMeshProUGUI TextoVeredicto { get; private set; }
+        public TextMeshProUGUI TextoMotivo { get; private set; }
+        public string TextoResumen { get; private set; }
+
+        static readonly Color Fondo = new Color(0.03f, 0.04f, 0.06f, 0.86f);
+        static readonly Color Tarjeta = new Color(0.10f, 0.11f, 0.14f, 0.97f);
+        static readonly Color Verde = new Color(0.25f, 0.85f, 0.40f);
+        static readonly Color Rojo = new Color(0.95f, 0.25f, 0.20f);
+        static readonly Color Ambar = new Color(1f, 0.72f, 0.25f);
+        static readonly Color Gris = new Color(0.75f, 0.77f, 0.80f);
+
+        static bool _saltarInicio;   // lo pone "Reiniciar" para la escena recargada
+
+        // Sin recarga de dominio los estáticos sobreviven entre sesiones de Play.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ReiniciarEstaticos() => _saltarInicio = false;
+
+        GameManager _gm;
+        JugadorFPS _jugador;
+        HUDJugador _hud;
+        GameObject _inicio, _resultados;
+        RectTransform _filas;
+        bool _controlPrevio = true;
+        Coroutine _esperando;
+
+        // ------------------------------------------------------------------ ciclo de vida
+
+        void Awake()
+        {
+            AsegurarEventSystem();
+            Construir();
+        }
+
+        void Start()
+        {
+            _gm = GameManager.Instance;
+            _jugador = FindAnyObjectByType<JugadorFPS>();
+            _hud = FindAnyObjectByType<HUDJugador>();
+            if (_gm != null) _gm.OnEvacuacionFinalizada += AlFinalizar;
+
+            bool portada = mostrarInicio && !_saltarInicio;
+            _saltarInicio = false;
+            if (portada) Mostrar(Pantalla.Inicio);
+            else Mostrar(Pantalla.Ninguna);
+        }
+
+        void OnDestroy()
+        {
+            if (_gm != null) _gm.OnEvacuacionFinalizada -= AlFinalizar;
+            // Nunca dejar el tiempo o el audio congelados (salir de Play, recargar escena...).
+            if (Pausado) { Time.timeScale = 1f; AudioListener.pause = false; }
+        }
+
+        void AlFinalizar(bool exito, float tiempo)
+        {
+            if (_esperando != null) StopCoroutine(_esperando);
+            _esperando = StartCoroutine(MostrarResultadosTras(_gm != null && _gm.JugadorMurio ? esperaTrasMuerte : esperaTrasFin));
+        }
+
+        IEnumerator MostrarResultadosTras(float segundos)
+        {
+            if (segundos > 0f) yield return new WaitForSecondsRealtime(segundos);
+            _esperando = null;
+            Mostrar(Pantalla.Resultados);
+        }
+
+        // ------------------------------------------------------------------ acciones
+
+        public void Comenzar() => Mostrar(Pantalla.Ninguna);
+
+        public void Reiniciar()
+        {
+            _saltarInicio = true;
+            Pausar(false);
+            var esc = SceneManager.GetActiveScene();
+            if (esc.buildIndex >= 0) SceneManager.LoadScene(esc.buildIndex, LoadSceneMode.Single);
+#if UNITY_EDITOR
+            else UnityEditor.SceneManagement.EditorSceneManager.LoadSceneInPlayMode(esc.path, new LoadSceneParameters(LoadSceneMode.Single));
+#else
+            else SceneManager.LoadScene(esc.name, LoadSceneMode.Single);
+#endif
+        }
+
+        public void Salir()
+        {
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit();
+#endif
+        }
+
+        public void Mostrar(Pantalla p)
+        {
+            Actual = p;
+            if (p == Pantalla.Resultados) LlenarResultados();
+            _inicio.SetActive(p == Pantalla.Inicio);
+            _resultados.SetActive(p == Pantalla.Resultados);
+            Pausar(p != Pantalla.Ninguna);
+            var sel = p == Pantalla.Inicio ? BotonComenzar : p == Pantalla.Resultados ? BotonReiniciar : null;
+            if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(sel != null ? sel.gameObject : null);
+        }
+
+        void Pausar(bool pausa)
+        {
+            if (pausa == Pausado) return;
+            Pausado = pausa;
+            Time.timeScale = pausa ? 0f : 1f;
+            AudioListener.pause = pausa;
+            if (_gm != null) _gm.Pausado = pausa;
+            if (_hud != null) _hud.enabled = !pausa;
+            if (_jugador != null)
+            {
+                if (pausa) { _controlPrevio = _jugador.ControlHabilitado; _jugador.ControlHabilitado = false; }
+                else _jugador.ControlHabilitado = _controlPrevio;
+                _jugador.CursorLibre = pausa;
+            }
+            else JugadorFPS.BloquearCursor(!pausa);
+        }
+
+        // ------------------------------------------------------------------ resultados
+
+        void LlenarResultados()
+        {
+            for (int i = _filas.childCount - 1; i >= 0; i--) Destroy(_filas.GetChild(i).gameObject);
+            if (_gm == null) { TextoVeredicto.text = "SIN DATOS"; return; }
+
+            var r = _gm.Estado == EstadoSimulacro.Finalizado ? _gm.Resultado : default;
+            bool fin = _gm.Estado == EstadoSimulacro.Finalizado;
+            bool exito = fin && r.exito;
+            TextoVeredicto.text = exito ? "ÉXITO" : "FRACASO";
+            TextoVeredicto.color = exito ? Verde : Rojo;
+            TextoMotivo.text = fin ? r.motivoFin : "El simulacro no terminó";
+
+            int req = r.minimoSalvadas;
+            Seccion("Criterio de éxito");
+            Fila("Sobreviviste", r.jugadorMurio ? "NO" : "SÍ", !r.jugadorMurio);
+            Fila("Llegaste al punto de encuentro", r.jugadorLlego ? "SÍ" : "NO", r.jugadorLlego);
+            Fila($"Personas salvadas (mínimo {req})", $"{r.salvadas}/{r.atrapadas}", r.salvadas >= req);
+
+            Seccion("Evacuación");
+            Fila("Tiempo de evacuación", FormatoTiempo(r.tiempoEvacuacion), null);
+            Fila("Personas evacuadas", $"{r.evacuados} de {r.personas}", r.personas > 0 ? r.evacuados == r.personas : (bool?)null);
+            Fila("Personas que no llegaron", r.noLlegaron.ToString(), r.noLlegaron == 0);
+            Fila("Desorientado guiado", r.desorientados > 0 ? $"{(r.desorientadosGuiados > 0 ? "SÍ" : "NO")} ({r.desorientadosGuiados}/{r.desorientados})" : "—",
+                r.desorientados > 0 ? r.desorientadosGuiados > 0 : (bool?)null);
+
+            Seccion("Misiones");
+            Fila("Alarma activada por ti", r.alarmaManual ? "SÍ" : "NO", r.alarmaManual);
+            Fila("Puertas cerradas contra el humo", r.puertasCerradasHumo.ToString(), r.puertasCerradasHumo > 0);
+            Fila("Fuegos apagados", $"{r.fuegosApagados} de {r.fuegosIniciados}", r.fuegosApagados > 0);
+
+            TextoResumen = $"{TextoVeredicto.text} | {TextoMotivo.text} | tiempo {FormatoTiempo(r.tiempoEvacuacion)} | " +
+                           $"evacuados {r.evacuados}/{r.personas} (no llegaron {r.noLlegaron}) | salvadas {r.salvadas}/{r.atrapadas} | " +
+                           $"desorientado {r.desorientadosGuiados}/{r.desorientados} | alarma {(r.alarmaManual ? "sí" : "no")} | " +
+                           $"puertas {r.puertasCerradasHumo} | fuegos {r.fuegosApagados}/{r.fuegosIniciados}";
+        }
+
+        public static string FormatoTiempo(float s)
+        {
+            int t = Mathf.Max(0, Mathf.FloorToInt(s));
+            return $"{t / 60:00}:{t % 60:00}";
+        }
+
+        void Seccion(string titulo)
+        {
+            var t = Texto(_filas, "Seccion_" + titulo, titulo.ToUpperInvariant(), 22, Ambar, TextAlignmentOptions.BottomLeft, FontStyles.Bold);
+            t.characterSpacing = 4f;
+            Alto(t.gameObject, 40f);
+        }
+
+        void Fila(string etiqueta, string valor, bool? bien)
+        {
+            var fila = Nodo("Fila_" + etiqueta, _filas);
+            var h = fila.gameObject.AddComponent<HorizontalLayoutGroup>();
+            h.childControlWidth = h.childControlHeight = true;
+            h.childForceExpandWidth = false;
+            h.childForceExpandHeight = true;
+            Alto(fila.gameObject, 34f);
+            var e = Texto(fila, "Etiqueta", etiqueta, 24, Color.white, TextAlignmentOptions.Left, FontStyles.Normal);
+            e.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            var v = Texto(fila, "Valor", valor, 24, bien == null ? Gris : bien.Value ? Verde : Rojo, TextAlignmentOptions.Right, FontStyles.Bold);
+            v.gameObject.AddComponent<LayoutElement>().preferredWidth = 260f;
+        }
+
+        // ------------------------------------------------------------------ construcción de la UI
+
+        void AsegurarEventSystem()
+        {
+            if (FindAnyObjectByType<EventSystem>() != null) return;
+            var es = new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));
+            es.transform.SetParent(transform, false);
+        }
+
+        void Construir()
+        {
+            var goC = new GameObject("Canvas_Pantallas", typeof(RectTransform));
+            goC.transform.SetParent(transform, false);
+            var canvas = goC.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 100;
+            var escalador = goC.AddComponent<CanvasScaler>();
+            escalador.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            escalador.referenceResolution = new Vector2(1920f, 1080f);
+            escalador.matchWidthOrHeight = 0.5f;
+            goC.AddComponent<GraphicRaycaster>();
+
+            _inicio = ConstruirInicio(goC.transform);
+            _resultados = ConstruirResultados(goC.transform);
+            _inicio.SetActive(false);
+            _resultados.SetActive(false);
+        }
+
+        GameObject ConstruirInicio(Transform canvas)
+        {
+            var tarjeta = Tarjeta_(canvas, "Pantalla_Inicio", 1240f, out var raiz);
+
+            var titulo = Texto(tarjeta, "Titulo", "Simulacro de incendio - FICCT", 64, Color.white, TextAlignmentOptions.Center, FontStyles.Bold);
+            Alto(titulo.gameObject, 84f);
+            var sub = Texto(tarjeta, "Subtitulo", "Facultad de Ingeniería en Ciencias de la Computación y Telecomunicaciones · UAGRM",
+                22, Gris, TextAlignmentOptions.Center, FontStyles.Normal);
+            Alto(sub.gameObject, 34f);
+            Separador(tarjeta);
+
+            var objetivo = Texto(tarjeta, "Objetivo",
+                "Es una clase nocturna. Cuando suene la alarma, evacúa el edificio hasta el <b>punto de encuentro</b>.\n" +
+                "<color=#FFB840>ÉXITO</color> = sigues vivo + llegas al punto de encuentro + salvas al menos a 2 de las 3 personas atrapadas.",
+                24, Color.white, TextAlignmentOptions.Center, FontStyles.Normal);
+            objetivo.textWrappingMode = TextWrappingModes.Normal;
+            Alto(objetivo.gameObject, 112f);
+
+            var tit = Texto(tarjeta, "Controles_Titulo", "CONTROLES", 22, Ambar, TextAlignmentOptions.Center, FontStyles.Bold);
+            tit.characterSpacing = 4f;
+            Alto(tit.gameObject, 40f);
+
+            string[,] controles =
+            {
+                { "W A S D / flechas", "Moverse" },
+                { "Ratón", "Mirar" },
+                { "Shift", "Correr" },
+                { "Ctrl (mantener) / C", "Agacharse: bajo el humo se respira mejor" },
+                { "E", "Interactuar: puertas, pulsador de alarma, extintores, personas" },
+                { "Clic izquierdo (mantener)", "Usar el extintor" },
+                { "F1", "Iniciar la emergencia ya" },
+                { "Esc", "Liberar el cursor" },
+            };
+            var lista = Nodo("Controles", tarjeta);
+            var v = lista.gameObject.AddComponent<VerticalLayoutGroup>();
+            v.childControlWidth = v.childControlHeight = true;
+            v.childForceExpandWidth = true; v.childForceExpandHeight = false;
+            v.spacing = 2f;
+            for (int i = 0; i < controles.GetLength(0); i++)
+            {
+                var fila = Nodo("Control_" + i, lista);
+                var h = fila.gameObject.AddComponent<HorizontalLayoutGroup>();
+                h.childControlWidth = h.childControlHeight = true;
+                h.childForceExpandWidth = false; h.childForceExpandHeight = true;
+                h.spacing = 24f;
+                Alto(fila.gameObject, 32f);
+                var k = Texto(fila, "Tecla", controles[i, 0], 23, Ambar, TextAlignmentOptions.Right, FontStyles.Bold);
+                k.gameObject.AddComponent<LayoutElement>().preferredWidth = 360f;
+                var d = Texto(fila, "Accion", controles[i, 1], 23, Color.white, TextAlignmentOptions.Left, FontStyles.Normal);
+                d.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            }
+
+            Espacio(tarjeta, 18f);
+            BotonComenzar = Boton(tarjeta, "Boton_Comenzar", "Comenzar", new Color(0.16f, 0.55f, 0.28f), Comenzar, 340f);
+            return raiz;
+        }
+
+        GameObject ConstruirResultados(Transform canvas)
+        {
+            var tarjeta = Tarjeta_(canvas, "Pantalla_Resultados", 980f, out var raiz);
+
+            var t = Texto(tarjeta, "Titulo", "RESULTADO DEL SIMULACRO", 24, Gris, TextAlignmentOptions.Center, FontStyles.Bold);
+            t.characterSpacing = 6f;
+            Alto(t.gameObject, 36f);
+            TextoVeredicto = Texto(tarjeta, "Veredicto", "ÉXITO", 110, Verde, TextAlignmentOptions.Center, FontStyles.Bold);
+            Alto(TextoVeredicto.gameObject, 124f);
+            TextoMotivo = Texto(tarjeta, "Motivo", "", 26, Color.white, TextAlignmentOptions.Center, FontStyles.Italic);
+            TextoMotivo.textWrappingMode = TextWrappingModes.Normal;
+            Alto(TextoMotivo.gameObject, 70f);
+            Separador(tarjeta);
+
+            _filas = Nodo("Filas", tarjeta);
+            var v = _filas.gameObject.AddComponent<VerticalLayoutGroup>();
+            v.childControlWidth = v.childControlHeight = true;
+            v.childForceExpandWidth = true; v.childForceExpandHeight = false;
+            v.spacing = 0f;
+            v.padding = new RectOffset(30, 30, 0, 0);
+
+            Espacio(tarjeta, 22f);
+            var botones = Nodo("Botones", tarjeta);
+            var h = botones.gameObject.AddComponent<HorizontalLayoutGroup>();
+            h.childControlWidth = h.childControlHeight = true;
+            h.childForceExpandWidth = false; h.childForceExpandHeight = false;
+            h.childAlignment = TextAnchor.MiddleCenter;
+            h.spacing = 40f;
+            BotonReiniciar = Boton(botones, "Boton_Reiniciar", "Reiniciar", new Color(0.16f, 0.42f, 0.70f), Reiniciar, 280f);
+            BotonSalir = Boton(botones, "Boton_Salir", "Salir", new Color(0.45f, 0.16f, 0.16f), Salir, 280f);
+            return raiz;
+        }
+
+        // ------------------------------------------------------------------ utilidades de uGUI
+
+        static RectTransform Nodo(string nombre, Transform padre)
+        {
+            var go = new GameObject(nombre, typeof(RectTransform));
+            go.transform.SetParent(padre, false);
+            return (RectTransform)go.transform;
+        }
+
+        static void Estirar(RectTransform rt)
+        {
+            rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
+            rt.offsetMin = rt.offsetMax = Vector2.zero;
+        }
+
+        static void Alto(GameObject go, float alto)
+        {
+            var le = go.GetComponent<LayoutElement>();
+            if (le == null) le = go.AddComponent<LayoutElement>();
+            le.preferredHeight = alto;
+            le.minHeight = alto;
+        }
+
+        /// <summary>Fondo oscuro a pantalla completa + tarjeta centrada con layout vertical que se ajusta al contenido.</summary>
+        static RectTransform Tarjeta_(Transform canvas, string nombre, float ancho, out GameObject raiz)
+        {
+            var fondo = Nodo(nombre, canvas);
+            Estirar(fondo);
+            fondo.gameObject.AddComponent<Image>().color = Fondo;
+            raiz = fondo.gameObject;
+
+            var t = Nodo("Tarjeta", fondo);
+            t.anchorMin = t.anchorMax = t.pivot = new Vector2(0.5f, 0.5f);
+            t.sizeDelta = new Vector2(ancho, 0f);
+            t.gameObject.AddComponent<Image>().color = Tarjeta;
+            var v = t.gameObject.AddComponent<VerticalLayoutGroup>();
+            v.padding = new RectOffset(56, 56, 40, 44);
+            v.spacing = 6f;
+            v.childControlWidth = v.childControlHeight = true;
+            v.childForceExpandWidth = true; v.childForceExpandHeight = false;
+            v.childAlignment = TextAnchor.UpperCenter;
+            var f = t.gameObject.AddComponent<ContentSizeFitter>();
+            f.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            return t;
+        }
+
+        static TextMeshProUGUI Texto(Transform padre, string nombre, string texto, float tam, Color color,
+            TextAlignmentOptions alineacion, FontStyles estilo)
+        {
+            var rt = Nodo(nombre, padre);
+            var t = rt.gameObject.AddComponent<TextMeshProUGUI>();
+            t.text = texto;
+            t.fontSize = tam;
+            t.color = color;
+            t.alignment = alineacion;
+            t.fontStyle = estilo;
+            t.textWrappingMode = TextWrappingModes.NoWrap;
+            t.raycastTarget = false;
+            return t;
+        }
+
+        static void Separador(Transform padre)
+        {
+            var s = Nodo("Separador", padre);
+            s.gameObject.AddComponent<Image>().color = new Color(1f, 1f, 1f, 0.12f);
+            Alto(s.gameObject, 2f);
+            Espacio(padre, 8f);
+        }
+
+        static void Espacio(Transform padre, float alto) => Alto(Nodo("Espacio", padre).gameObject, alto);
+
+        static Button Boton(Transform padre, string nombre, string etiqueta, Color color, UnityAction accion, float ancho)
+        {
+            // Contenedor para centrar el botón dentro de un layout que estira a lo ancho.
+            var cont = Nodo(nombre + "_Fila", padre);
+            var h = cont.gameObject.AddComponent<HorizontalLayoutGroup>();
+            h.childAlignment = TextAnchor.MiddleCenter;
+            h.childControlWidth = h.childControlHeight = true;
+            h.childForceExpandWidth = h.childForceExpandHeight = false;
+
+            var rt = Nodo(nombre, cont);
+            var img = rt.gameObject.AddComponent<Image>();
+            img.color = Color.white;
+            var b = rt.gameObject.AddComponent<Button>();
+            var cb = b.colors;
+            cb.normalColor = color;
+            cb.highlightedColor = Color.Lerp(color, Color.white, 0.25f);
+            cb.selectedColor = Color.Lerp(color, Color.white, 0.15f);
+            cb.pressedColor = Color.Lerp(color, Color.black, 0.25f);
+            cb.colorMultiplier = 1f;
+            cb.fadeDuration = 0.08f;
+            b.colors = cb;
+            b.targetGraphic = img;
+            b.onClick.AddListener(accion);
+            var le = rt.gameObject.AddComponent<LayoutElement>();
+            le.preferredWidth = ancho; le.preferredHeight = 64f;
+
+            var t = Texto(rt, "Texto", etiqueta, 30, Color.white, TextAlignmentOptions.Center, FontStyles.Bold);
+            Estirar(t.rectTransform);
+            return b;
+        }
+    }
+}

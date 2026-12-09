@@ -30,6 +30,9 @@ namespace FICCT.Core
         public int fuegosApagados;         // apagados con el extintor
         public int puertasCerradasHumo;    // misión: puertas cerradas para frenar el humo
         public bool jugadorMurio;
+        public bool jugadorLlego;          // el jugador llegó al punto de encuentro
+        public int desorientados;          // personas desorientadas en el edificio
+        public int minimoSalvadas;         // atrapadas que había que salvar para el éxito
         public string causaMuerte;         // "humo" / "fuego"
         public string motivoFin;           // texto legible de por qué terminó
     }
@@ -38,8 +41,9 @@ namespace FICCT.Core
     /// Estado global del simulacro: Normal → Emergencia → Finalizado.
     /// La emergencia empieza sola a los 'segundosHastaEmergencia', con F1 o al activar un pulsador manual.
     /// Las sirenas del edificio escuchan OnEmergenciaIniciada / OnEvacuacionFinalizada (el GameManager no toca audio).
-    /// La evacuación termina (con éxito) cuando el jugador llega a la zona marcada del punto de encuentro
-    /// —esperando un poco a quienes lo siguen o siguen en camino— o (sin éxito) si se agota 'tiempoLimiteEvacuacion'.
+    /// La evacuación termina cuando el jugador llega a la zona marcada del punto de encuentro —esperando un poco a
+    /// quienes lo siguen o siguen en camino—, si muere o si se agota 'tiempoLimiteEvacuacion'.
+    /// Criterio de ÉXITO: jugador vivo + llegó al punto de encuentro + salvó al menos 'minimoSalvadas' personas atrapadas.
     /// También lleva la cuenta de personas (NPCs) para la pantalla de resultados.
     /// </summary>
     [DefaultExecutionOrder(-100)]
@@ -56,6 +60,9 @@ namespace FICCT.Core
         [Tooltip("Cuando el jugador llega al punto de encuentro, segundos máximos que se espera a quienes lo siguen " +
                  "o aún están en camino antes de cerrar el conteo.")]
         [Min(0)] public float esperaMaximaConteo = 15f;
+        [Tooltip("Personas atrapadas que el jugador debe llevar al punto de encuentro para que el simulacro sea un éxito " +
+                 "(se limita al total de atrapadas).")]
+        [Min(0)] public int minimoSalvadas = 2;
 
         public EstadoSimulacro Estado { get; private set; } = EstadoSimulacro.Normal;
         public float TiempoEnNormal { get; private set; }
@@ -67,10 +74,17 @@ namespace FICCT.Core
         public string OrigenEmergencia { get; private set; }
         /// <summary>Misión extra: el jugador activó un pulsador manual antes de que empezara la emergencia.</summary>
         public bool AlarmaActivadaPorJugador { get; private set; }
+        /// <summary>Pausa la lógica del simulacro (pantallas de inicio / resultados).</summary>
+        public bool Pausado { get; set; }
+        /// <summary>El jugador llegó a la zona del punto de encuentro (antes de finalizar).</summary>
+        public bool JugadorLlego { get; private set; }
+        /// <summary>Atrapadas que hay que salvar para el éxito (minimoSalvadas limitado al total).</summary>
+        public int SalvadasRequeridas => Mathf.Min(minimoSalvadas, TotalAtrapadas);
 
         // --- Conteo de personas ---
         public int TotalPersonas { get; private set; }
         public int TotalAtrapadas { get; private set; }
+        public int TotalDesorientados { get; private set; }
         public int Evacuados { get; private set; }
         public int Salvadas { get; private set; }
         public int DesorientadosGuiados { get; private set; }
@@ -149,6 +163,7 @@ namespace FICCT.Core
 
         void Update()
         {
+            if (Pausado) return;
             switch (Estado)
             {
                 case EstadoSimulacro.Normal:
@@ -164,7 +179,7 @@ namespace FICCT.Core
                         // Espera a quienes lo siguen / siguen en camino (con un máximo) antes de cerrar el conteo.
                         EsperandoConteo = PersonasEnCamino > 0 || EscoltasEnCamino > 0;
                         if (EsperandoConteo) _esperaConteo += Time.deltaTime;
-                        if (!EsperandoConteo || _esperaConteo >= esperaMaximaConteo) FinalizarEvacuacion(true);
+                        if (!EsperandoConteo || _esperaConteo >= esperaMaximaConteo) FinalizarPorLlegada();
                     }
                     else
                     {
@@ -201,6 +216,19 @@ namespace FICCT.Core
             return true;
         }
 
+        /// <summary>El jugador está en el punto de encuentro y se cerró el conteo: éxito si salvó a las necesarias.</summary>
+        void FinalizarPorLlegada()
+        {
+            JugadorLlego = true;
+            int req = SalvadasRequeridas;
+            bool exito = !JugadorMurio && Salvadas >= req;
+            if (TotalAtrapadas == 0) MotivoFin = "Llegaste al punto de encuentro";
+            else if (exito) MotivoFin = $"Llegaste al punto de encuentro y salvaste a {Salvadas} de {TotalAtrapadas} personas atrapadas";
+            else MotivoFin = $"Llegaste al punto de encuentro, pero solo salvaste a {Salvadas} de {TotalAtrapadas} personas atrapadas " +
+                             $"(hacían falta {req})";
+            FinalizarEvacuacion(exito);
+        }
+
         public void FinalizarEvacuacion(bool exito)
         {
             if (Estado != EstadoSimulacro.Emergencia) return;
@@ -221,10 +249,11 @@ namespace FICCT.Core
         // ------------------------------------------------------------------ Personas
 
         /// <summary>Cada NPC se registra al aparecer. 'atrapada' = persona atrapada/herida que hay que rescatar.</summary>
-        public void RegistrarPersona(bool atrapada)
+        public void RegistrarPersona(bool atrapada, bool desorientada = false)
         {
             if (atrapada) TotalAtrapadas++;
             else TotalPersonas++;
+            if (desorientada) TotalDesorientados++;
         }
 
         /// <summary>Un NPC llegó al punto de encuentro. Tras finalizar ya no cuenta.</summary>
@@ -306,6 +335,9 @@ namespace FICCT.Core
             fuegosApagados = FuegosApagados,
             puertasCerradasHumo = PuertasCerradasHumo,
             jugadorMurio = JugadorMurio,
+            jugadorLlego = JugadorLlego,
+            desorientados = TotalDesorientados,
+            minimoSalvadas = SalvadasRequeridas,
             causaMuerte = CausaMuerte,
             motivoFin = MotivoFin,
         };
