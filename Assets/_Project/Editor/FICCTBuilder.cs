@@ -118,6 +118,16 @@ namespace FICCT.EditorTools
         public static float FondoJardin = 4f;
         public static float AltoMuroLimite = 4f;
 
+        // --- Sistema de alarma (sirenas físicas con audio 3D y pulsadores manuales) ---
+        public static float AlturaSirena = 2.3f;           // centro de la sirena sobre el piso
+        public static float AlturaPulsador = 1.2f;
+        public static float SirenaDistanciaMin = 3f;       // AudioSource 3D, rolloff logarítmico
+        public static float SirenaDistanciaMax = 25f;
+        public static float VolumenSirena = 1f;
+        public static float VolumenSirenaExterior = 0.45f; // la del punto de encuentro, más suave
+        public static float RangoLuzEstrobo = 7f;
+        public static float IntensidadLuzEstrobo = 4f;
+
         // --- Agente NavMesh (se escribe en la configuración "Humanoid" del proyecto) ---
         public static float RadioAgente = 0.3f;
         public static float AlturaAgente = 1.8f;
@@ -153,7 +163,8 @@ namespace FICCT.EditorTools
         static Dictionary<string, Material> _mats;
         static Material mMuro, mMuroGris, mPiso, mPuerta, mAscensor, mFachada, mCoral, mLadrillo, mPasto, mJardin,
             mConcreto, mAsfalto, mMadera, mPlastico, mOscuro, mPizarra, mPantalla, mCortina, mVidrio, mRojo,
-            mSalida, mEscalera, mMetal, mAzulejo, mTronco, mFollaje, mLinea, mZonaEncuentro, mTela;
+            mSalida, mEscalera, mMetal, mAzulejo, mTronco, mFollaje, mLinea, mZonaEncuentro, mTela,
+            mSirena, mLenteSirena, mPalanca;
 
         static Material Mat(string nombre, Color c, float metal = 0f, float suavidad = 0.3f, bool transparente = false, Color? emision = null)
         {
@@ -168,8 +179,9 @@ namespace FICCT.EditorTools
             }
             else if (m.shader != shader) m.shader = shader;
 
+            // Solo _BaseColor en URP: escribir también _Color produce diffs de redondeo en cada regeneración.
             if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
-            if (m.HasProperty("_Color")) m.SetColor("_Color", c);
+            else if (m.HasProperty("_Color")) m.SetColor("_Color", c);
             if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metal);
             if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", suavidad);
             if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", suavidad);
@@ -229,6 +241,9 @@ namespace FICCT.EditorTools
             mLinea = Mat("Linea_Blanca", Color.white);
             mZonaEncuentro = Mat("Zona_PuntoEncuentro", new Color(0.15f, 0.70f, 0.30f), 0f, 0.2f, false, new Color(0.02f, 0.15f, 0.04f));
             mTela = Mat("Butaca_Tela", new Color(0.55f, 0.12f, 0.14f));
+            mSirena = Mat("Sirena_Caja", new Color(0.78f, 0.06f, 0.05f), 0.1f, 0.5f);
+            mLenteSirena = Mat("Sirena_Lente", new Color(0.95f, 0.85f, 0.85f), 0f, 0.9f, false, Color.black); // emisión la anima el runtime
+            mPalanca = Mat("Pulsador_Palanca", new Color(0.95f, 0.95f, 0.92f));
         }
 
         // =====================================================================
@@ -484,6 +499,71 @@ namespace FICCT.EditorTools
                 tm.font = fuente;
                 txt.GetComponent<MeshRenderer>().sharedMaterial = fuente.material;
             }
+        }
+
+        // ---------------------------------------------------------------------
+        //  Alarma: sirenas y pulsadores (solo geometría + componentes de Unity; el comportamiento lo agrega
+        //  FICCT.Alarma.SistemaAlarma en tiempo de ejecución buscándolos por nombre "Sirena_*" / "Pulsador_*").
+        // ---------------------------------------------------------------------
+        /// <summary>Sirena montada en una pared. 'superficie' = punto de la cara del muro a la altura deseada,
+        /// 'normal' = hacia dónde mira (hacia el ambiente).</summary>
+        static void Sirena(Transform padre, string nombre, Vector3 superficie, Vector3 normal, float volumen)
+        {
+            var g = new GameObject(nombre);
+            g.transform.SetParent(padre, false);
+            g.transform.SetPositionAndRotation(superficie + normal * 0.07f, Quaternion.LookRotation(normal, Vector3.up));
+            var caja = Caja("Caja", g.transform, g.transform.position, V(0.26f, 0.26f, 0.12f), mSirena, false);
+            caja.transform.localRotation = Quaternion.identity;
+            var lente = Caja("Lente", g.transform, g.transform.position, V(0.16f, 0.1f, 0.06f), mLenteSirena, false);
+            lente.transform.localPosition = V(0f, 0.03f, 0.08f);
+            lente.transform.localRotation = Quaternion.identity;
+            var luzGo = new GameObject("Luz_Estrobo");
+            luzGo.transform.SetParent(g.transform, false);
+            luzGo.transform.localPosition = V(0f, 0f, 0.35f);
+            var luz = luzGo.AddComponent<Light>();
+            luz.type = LightType.Point;
+            luz.color = Color.red;
+            luz.range = RangoLuzEstrobo;
+            luz.intensity = IntensidadLuzEstrobo;
+            luz.shadows = LightShadows.None;
+            luz.enabled = false; // solo parpadea durante la emergencia
+
+            var src = g.AddComponent<AudioSource>();
+            src.playOnAwake = false;
+            src.loop = true;
+            src.spatialBlend = 1f;
+            src.rolloffMode = AudioRolloffMode.Logarithmic;
+            src.minDistance = SirenaDistanciaMin;
+            src.maxDistance = SirenaDistanciaMax;
+            src.dopplerLevel = 0f;
+            src.spread = 0f;
+            src.volume = volumen;
+            var lpf = g.AddComponent<AudioLowPassFilter>();
+            lpf.cutoffFrequency = 22000f;
+        }
+
+        /// <summary>Pulsador manual de alarma (caja roja con palanca) montado en una pared.</summary>
+        static void Pulsador(Transform padre, string nombre, Vector3 superficie, Vector3 normal)
+        {
+            var g = new GameObject(nombre);
+            g.transform.SetParent(padre, false);
+            g.transform.SetPositionAndRotation(superficie + normal * 0.045f, Quaternion.LookRotation(normal, Vector3.up));
+            var caja = Caja("Caja", g.transform, g.transform.position, V(0.2f, 0.26f, 0.09f), mSirena); // con colisor: se apunta con E
+            caja.transform.localRotation = Quaternion.identity;
+            var piv = new GameObject("Palanca");
+            piv.transform.SetParent(g.transform, false);
+            piv.transform.localPosition = V(0f, -0.02f, 0.05f);
+            var palanca = Caja("Hoja_Palanca", piv.transform, piv.transform.position, V(0.06f, 0.11f, 0.03f), mPalanca, false);
+            palanca.transform.localRotation = Quaternion.identity;
+            palanca.transform.localPosition = V(0f, 0.055f, 0.015f);
+            Letrero(g.transform, "Cartel", "ALARMA", superficie + normal * 0.03f + Vector3.up * 0.23f, normal, mSirena, Color.white, 0.26f, 0.09f);
+        }
+
+        /// <summary>Corre 'x' hasta que no choque con ningún vano (para no montar cosas sobre una puerta).</summary>
+        static float XLibre(List<Hueco> huecos, float x, float margen = 0.6f)
+        {
+            for (int i = 0; i < 60 && huecos.Any(h => Mathf.Abs(h.C - x) < h.Ancho / 2f + margen); i++) x += 0.5f;
+            return x;
         }
 
         static void SenalSalida(Transform padre, string nombre, string texto, Vector3 pos, Vector3 haciaLector)
@@ -862,6 +942,16 @@ namespace FICCT.EditorTools
             SenalSalida(sen, "Senal_Salida_Hall", "SALIDA", V(PuertaPrincipalX, y + 2.75f, 4.5f), Vector3.forward);
             SenalSalida(sen, "Senal_Salida_Hall_Pasillo", "SALIDA", V(PB_FinHallX - 1.0f, y + 2.75f, AnchoPasillo / 2f), Vector3.right);
             SenalSalida(sen, "Senal_Salida_Pasillo_Emergencia", "SALIDA DE EMERGENCIA", V(PB_FinTiendaX - 4f, y + 2.75f, AnchoPasillo / 2f), Vector3.left);
+
+            // Alarma PB: escalera (muro de Docentes, cara al hall), pasillo largo, hall de entrada, biblioteca
+            var al = Grupo("PB_Alarma", piso);
+            NoCaminable(al.gameObject);
+            float zHall = PB_FondoHallZ - T / 2f;
+            Sirena(al, "Sirena_PB_Escalera", V(MuroEscX + 0.9f, y + AlturaSirena, zHall), Vector3.back, VolumenSirena);
+            Sirena(al, "Sirena_PB_Pasillo", V(XLibre(new List<Hueco> { hBib, hRed, hTie }, (PB_FinHallX + PB_FinTiendaX) / 2f), y + AlturaSirena, AnchoPasillo - T / 2f), Vector3.back, VolumenSirena);
+            Sirena(al, "Sirena_PB_Hall", V(XLibre(new List<Hueco> { hSis }, PuertaPrincipalX + 3f), y + AlturaSirena, zHall), Vector3.back, VolumenSirena);
+            Sirena(al, "Sirena_PB_Biblioteca", V(PB_FinHallX + T / 2f, y + AlturaSirena, (AnchoPasillo + W) / 2f), Vector3.right, VolumenSirena);
+            Pulsador(al, "Pulsador_PB", V(MuroEscX + 1.7f, y + AlturaPulsador, zHall), Vector3.back);
         }
 
         // =====================================================================
@@ -994,6 +1084,17 @@ namespace FICCT.EditorTools
             var par = Grupo(np + "_Parasoles", piso);
             foreach (var v in ventFrente)
                 Caja("Parasol", par, V(v.C, y + v.Y1 + 0.12f, -ProfundidadParasol / 2f), V(v.Ancho + 0.3f, 0.06f, ProfundidadParasol), mFachada, false);
+
+            // Alarma: junto a la escalera, a mitad del pasillo y cerca de los baños (+ auditorio en P4)
+            var al = Grupo(np + "_Alarma", piso);
+            NoCaminable(al.gameObject);
+            float xEsc = MuroEscX + T / 2f;
+            Sirena(al, "Sirena_" + np + "_Escalera", V(xEsc, y + AlturaSirena, EscZIni + 2.6f), Vector3.right, VolumenSirena);
+            Sirena(al, "Sirena_" + np + "_Pasillo", V(XLibre(puertasPasillo, (LargoNucleo + FinAulasX) / 2f), y + AlturaSirena, AnchoPasillo - T / 2f), Vector3.back, VolumenSirena);
+            Sirena(al, "Sirena_" + np + "_Banos", V(InicioBanosX - T / 2f, y + AlturaSirena, (DivisionBanosZ / 2f + (DivisionBanosZ + FondoVestibulo) / 2f) / 2f), Vector3.left, VolumenSirena);
+            if (p == PisoAuditorio)
+                Sirena(al, "Sirena_" + np + "_Auditorio", V(LargoNucleo + T / 2f, y + AlturaSirena, (AnchoPasillo + W) / 2f), Vector3.right, VolumenSirena);
+            Pulsador(al, "Pulsador_" + np, V(xEsc, y + AlturaPulsador, EscZIni + 1.3f), Vector3.right);
         }
 
         static Hueco ConstruirBalcon(Transform piso, int p)
@@ -1173,6 +1274,11 @@ namespace FICCT.EditorTools
             Caja("Poste_Letrero", pe.Muebles, V(lx, 1.1f, lz + 0.8f), V(0.1f, 2.2f, 0.1f), mMetal);
             Letrero(pe.T, "Letrero_PuntoEncuentro", "PUNTO DE ENCUENTRO", V(lx, 2.0f, lz), Vector3.right, mZonaEncuentro, Color.white, 2.0f, 0.5f);
             Letrero(pe.T, "Letrero_PuntoEncuentro_Atras", "PUNTO DE ENCUENTRO", V(lx - 0.03f, 2.0f, lz), Vector3.left, mZonaEncuentro, Color.white, 2.0f, 0.5f);
+
+            // Sirena exterior (más suave) en un poste junto a la zona, mirando al edificio
+            float sz = z.yMin - 0.6f;
+            Caja("Poste_Sirena", pe.Muebles, V(lx, (AlturaSirena + 0.3f) / 2f, sz), V(0.12f, AlturaSirena + 0.3f, 0.12f), mMetal);
+            Sirena(pe.T, "Sirena_Exterior_PuntoEncuentro", V(lx + 0.06f, AlturaSirena, sz), Vector3.right, VolumenSirenaExterior);
 
             // Destinos en cuadrícula dentro de la zona marcada
             int nx = 4, nz = 5;

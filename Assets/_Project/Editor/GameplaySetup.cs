@@ -3,6 +3,7 @@
 //
 // Menú: FICCT > Crear o completar Gameplay
 using System.Linq;
+using FICCT.Alarma;
 using FICCT.Core;
 using FICCT.Interaccion;
 using FICCT.Jugador;
@@ -51,12 +52,11 @@ namespace FICCT.EditorTools
                 gm.AddComponent<GameManager>();
             }
 
-            if (t.Find("Alarma") == null)
-            {
-                var al = Hijo(t, "Alarma");
-                al.AddComponent<AudioSource>();
-                al.AddComponent<Alarma>();
-            }
+            // La sirena 2D anterior ("Alarma") se reemplaza por las sirenas físicas del edificio.
+            var vieja = t.Find("Alarma");
+            if (vieja != null) Undo.DestroyObjectImmediate(vieja.gameObject);
+            if (t.Find("SistemaAlarma") == null)
+                Hijo(t, "SistemaAlarma").AddComponent<SistemaAlarma>();
 
             if (t.Find("Puertas") == null)
                 Hijo(t, "Puertas").AddComponent<PuertasEdificio>();

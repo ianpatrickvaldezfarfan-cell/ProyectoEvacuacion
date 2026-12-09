@@ -9,7 +9,8 @@ namespace FICCT.Core
 
     /// <summary>
     /// Estado global del simulacro: Normal → Emergencia → Finalizado.
-    /// La emergencia empieza sola a los 'segundosHastaEmergencia' o con F1.
+    /// La emergencia empieza sola a los 'segundosHastaEmergencia', con F1 o al activar un pulsador manual.
+    /// Las sirenas del edificio escuchan OnEmergenciaIniciada / OnEvacuacionFinalizada (el GameManager no toca audio).
     /// La evacuación termina (con éxito) cuando el jugador llega a la zona marcada del punto de encuentro,
     /// o (sin éxito) si se agota 'tiempoLimiteEvacuacion' (0 = sin límite).
     /// </summary>
@@ -31,6 +32,10 @@ namespace FICCT.Core
         public float TiempoEvacuacion { get; private set; }
         public bool EvacuacionExitosa { get; private set; }
         public float SegundosParaEmergencia => Mathf.Max(0f, segundosHastaEmergencia - TiempoEnNormal);
+        /// <summary>Qué inició la emergencia: "Temporizador", "Tecla F1", "Pulsador_P2"...</summary>
+        public string OrigenEmergencia { get; private set; }
+        /// <summary>Misión extra: el jugador activó un pulsador manual antes de que empezara la emergencia.</summary>
+        public bool AlarmaActivadaPorJugador { get; private set; }
 
         /// <summary>(anterior, nuevo)</summary>
         public event Action<EstadoSimulacro, EstadoSimulacro> OnEstadoCambiado;
@@ -82,9 +87,8 @@ namespace FICCT.Core
             {
                 case EstadoSimulacro.Normal:
                     TiempoEnNormal += Time.deltaTime;
-                    if (_teclaEmergencia.WasPressedThisFrame() ||
-                        (iniciarAutomaticamente && TiempoEnNormal >= segundosHastaEmergencia))
-                        IniciarEmergencia();
+                    if (_teclaEmergencia.WasPressedThisFrame()) IniciarEmergencia("Tecla F1");
+                    else if (iniciarAutomaticamente && TiempoEnNormal >= segundosHastaEmergencia) IniciarEmergencia("Temporizador");
                     break;
 
                 case EstadoSimulacro.Emergencia:
@@ -97,13 +101,23 @@ namespace FICCT.Core
             }
         }
 
-        public void IniciarEmergencia()
+        public void IniciarEmergencia(string origen = "Manual")
         {
             if (Estado != EstadoSimulacro.Normal) return;
             TiempoEvacuacion = 0f;
+            OrigenEmergencia = origen;
             CambiarEstado(EstadoSimulacro.Emergencia);
-            Debug.Log("[GameManager] ¡Emergencia iniciada!");
+            Debug.Log("[GameManager] ¡Emergencia iniciada! Origen: " + origen);
             OnEmergenciaIniciada?.Invoke();
+        }
+
+        /// <summary>Llamado por un pulsador manual. Devuelve true si con esto empezó la emergencia.</summary>
+        public bool ActivarAlarmaManual(string pulsador)
+        {
+            if (Estado != EstadoSimulacro.Normal) return false;
+            AlarmaActivadaPorJugador = true;
+            IniciarEmergencia(pulsador);
+            return true;
         }
 
         public void FinalizarEvacuacion(bool exito)

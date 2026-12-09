@@ -60,13 +60,15 @@ namespace FICCT.Jugador
                         : "Simulacro: normal (F1 para iniciar)";
                     break;
                 case EstadoSimulacro.Emergencia:
-                    texto = $"¡EMERGENCIA! Evacúa al punto de encuentro   {Formato(gm.TiempoEvacuacion)}";
+                    texto = $"¡EMERGENCIA! Evacúa al punto de encuentro   {Formato(gm.TiempoEvacuacion)}" +
+                            (gm.AlarmaActivadaPorJugador ? "   (activaste la alarma)" : "");
                     estilo = _alerta;
                     break;
                 default:
-                    texto = gm.EvacuacionExitosa
+                    texto = (gm.EvacuacionExitosa
                         ? $"Evacuación completada en {Formato(gm.TiempoEvacuacion)}"
-                        : $"Evacuación fallida ({Formato(gm.TiempoEvacuacion)})";
+                        : $"Evacuación fallida ({Formato(gm.TiempoEvacuacion)})") +
+                        (gm.AlarmaActivadaPorJugador ? " · Misión extra: activaste la alarma manual" : "");
                     break;
             }
             var r = new Rect(16f, 12f, w - 32f, 32f);
