@@ -175,24 +175,8 @@ namespace FICCT.Alarma
         }
 
         /// <summary>Número de colisores (paredes, losas, puertas cerradas...) entre la sirena y el oyente, máx. 3.</summary>
-        public int ContarObstaculos(Transform oyente)
-        {
-            Vector3 desde = transform.position + transform.forward * 0.25f;
-            Vector3 hacia = oyente.position;
-            Vector3 d = hacia - desde;
-            float dist = d.magnitude;
-            if (dist < 0.01f) return 0;
-            int n = Physics.RaycastNonAlloc(desde, d / dist, _hits, dist, capasOclusion, QueryTriggerInteraction.Ignore);
-            Transform raizOyente = oyente.root;
-            int c = 0;
-            for (int i = 0; i < n; i++)
-            {
-                var col = _hits[i].collider;
-                if (col.transform.IsChildOf(raizOyente) || col.transform.IsChildOf(transform)) continue;
-                c++;
-            }
-            return Mathf.Min(c, 3);
-        }
+        public int ContarObstaculos(Transform oyente) =>
+            OclusionAudio.Contar(transform.position + transform.forward * 0.25f, oyente, transform, _hits, capasOclusion);
 
         void Estrobo(bool encendida, Color color)
         {

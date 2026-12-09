@@ -71,6 +71,19 @@ namespace FICCT.EditorTools
             // Personas (se crean al iniciar Play a partir de la lista de GestorNPCs).
             if (t.Find("NPCs") == null)
                 Hijo(t, "NPCs").AddComponent<GestorNPCs>();
+            // Marcadores de los NPCs: misma fuente y material (con depth test) que los letreros del edificio.
+            var gn = t.Find("NPCs").GetComponent<GestorNPCs>();
+            if (gn != null)
+            {
+                var fuente = AssetDatabase.LoadAssetAtPath<TMPro.TMP_FontAsset>(FICCTBuilder.RutaFuenteTMP);
+                var matTexto = AssetDatabase.LoadAssetAtPath<Material>(FICCTBuilder.RutaMaterialTexto);
+                if (gn.fuenteIndicador != fuente || gn.materialIndicador != matTexto)
+                {
+                    gn.fuenteIndicador = fuente;
+                    gn.materialIndicador = matTexto;
+                    EditorUtility.SetDirty(gn);
+                }
+            }
 
             // Ruta bloqueada: derrumbe de la salida principal ~45 s después de iniciar la emergencia.
             if (t.Find("RutaBloqueada") == null)
@@ -208,6 +221,13 @@ namespace FICCT.EditorTools
                 bloom.intensity.Override(0.8f);
                 bloom.scatter.Override(0.65f);
                 AssetDatabase.AddObjectToAsset(bloom, perfil);
+                EditorUtility.SetDirty(perfil);
+                AssetDatabase.SaveAssets();
+            }
+            // Rendimiento: bloom a un cuarto de resolución (suficiente para el halo de señales y luces).
+            if (!bloom.downscale.overrideState || bloom.downscale.value != BloomDownscaleMode.Quarter)
+            {
+                bloom.downscale.Override(BloomDownscaleMode.Quarter);
                 EditorUtility.SetDirty(perfil);
                 AssetDatabase.SaveAssets();
             }

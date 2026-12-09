@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using FICCT.Core;
+using TMPro;
 using UnityEngine;
 using UnityEngine.AI;
 using Random = UnityEngine.Random;
@@ -36,6 +37,12 @@ namespace FICCT.NPC
         public float velocidadSiguiendo = 3.6f;
         public float velocidadSiguiendoHerido = 2.4f;
 
+        [Header("Marcadores (TextMeshPro con depth test)")]
+        [Tooltip("Fuente TMP; si falta se usa la de TMP Settings")] public TMP_FontAsset fuenteIndicador;
+        [Tooltip("Material con el shader TMP_SDF-URP Unlit (ZTest LEqual). Si falta se crea uno en tiempo de ejecución.")]
+        public Material materialIndicador;
+        public float distanciaIndicador = 12f;
+
         public List<PersonaNPC> Personas { get; } = new List<PersonaNPC>();
 
         static readonly Color[] Ropa =
@@ -58,7 +65,6 @@ namespace FICCT.NPC
         };
 
         static Material _material;
-        MaterialPropertyBlock _mpb;
 
         public static List<GrupoNPC> GruposPorDefecto() => new List<GrupoNPC>
         {
@@ -92,7 +98,6 @@ namespace FICCT.NPC
                 return;
             }
             if (semilla != 0) Random.InitState(semilla);
-            _mpb = new MaterialPropertyBlock();
             AgregarObstaculoAlJugador();
 
             int indice = 0;
@@ -165,6 +170,15 @@ namespace FICCT.NPC
             npc.retrasoReaccion = Random.Range(retrasoReaccion.x, retrasoReaccion.y);
             npc.probRutaCorta = probRutaCorta;
             npc.velocidadSiguiendo = g.rol == RolNPC.Atrapado ? velocidadSiguiendoHerido : velocidadSiguiendo;
+            npc.distanciaIndicador = distanciaIndicador;
+            if (g.rol == RolNPC.Atrapado)
+            {
+                // Voz 3D "¡Ayuda!" a la altura de la cabeza (tumbada, la cabeza queda hacia +Z).
+                var voz = new GameObject("Voz", typeof(AudioSource), typeof(AudioLowPassFilter));
+                voz.transform.SetParent(go.transform, false);
+                voz.transform.localPosition = new Vector3(0f, 0.35f, 1.5f);
+                voz.AddComponent<VozAyuda>();
+            }
             return npc;
         }
 
@@ -197,12 +211,21 @@ namespace FICCT.NPC
             go.transform.localPosition = pos;
             go.transform.localScale = escala;
             var r = go.GetComponent<MeshRenderer>();
-            r.sharedMaterial = Material;
+            // Un material compartido por color (sin MaterialPropertyBlock) para que el SRP Batcher agrupe los NPCs.
+            r.sharedMaterial = MaterialColor(color);
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
-            _mpb.Clear();
-            _mpb.SetColor("_BaseColor", color);
-            _mpb.SetColor("_Color", color);
-            r.SetPropertyBlock(_mpb);
+        }
+
+        static readonly Dictionary<Color, Material> _porColor = new Dictionary<Color, Material>();
+
+        static Material MaterialColor(Color color)
+        {
+            if (_porColor.TryGetValue(color, out var m) && m != null) return m;
+            m = new Material(Material) { name = "NPC_" + ColorUtility.ToHtmlStringRGB(color) };
+            m.SetColor("_BaseColor", color);
+            if (m.HasProperty("_Color")) m.SetColor("_Color", color);
+            _porColor[color] = m;
+            return m;
         }
 
         static Material Material
@@ -223,19 +246,25 @@ namespace FICCT.NPC
             var ind = new GameObject("Indicador");
             ind.transform.SetParent(raiz, false);
             ind.transform.localPosition = new Vector3(0f, 2.25f, 0f);
-            var tm = ind.AddComponent<TextMesh>();
+            // TextMeshPro 3D con el material de los letreros (ZTest LEqual): ya no se ve a través de las paredes.
+            var txt = new GameObject("Texto", typeof(RectTransform));
+            txt.transform.SetParent(ind.transform, false);
+            ((RectTransform)txt.transform).sizeDelta = new Vector2(1.5f, 0.42f);
+            var tm = txt.AddComponent<TextMeshPro>();
+            var fuente = fuenteIndicador != null ? fuenteIndicador : TMP_Settings.defaultFontAsset;
+            if (fuente != null) tm.font = fuente;
+            var mat = MaterialIndicador(fuente);
+            if (mat != null) tm.fontSharedMaterial = mat;
             tm.text = "?";
-            tm.anchor = TextAnchor.MiddleCenter;
-            tm.alignment = TextAlignment.Center;
-            tm.fontSize = 64;
-            tm.characterSize = 0.4f * 10f / tm.fontSize;
-            tm.fontStyle = FontStyle.Bold;
-            var fuente = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            if (fuente != null)
-            {
-                tm.font = fuente;
-                ind.GetComponent<MeshRenderer>().sharedMaterial = fuente.material;
-            }
+            tm.alignment = TextAlignmentOptions.Center;
+            tm.fontStyle = FontStyles.Bold;
+            tm.textWrappingMode = TextWrappingModes.NoWrap;
+            tm.enableAutoSizing = true;
+            tm.fontSizeMin = 0.5f;
+            tm.fontSizeMax = 8f;
+            var mr = txt.GetComponent<MeshRenderer>();
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
             if (conBaliza)
             {
                 var l = new GameObject("Baliza").AddComponent<Light>();
@@ -247,6 +276,20 @@ namespace FICCT.NPC
                 l.enabled = false;
             }
             ind.SetActive(false);
+        }
+
+        Material _matIndicadorRuntime;
+
+        Material MaterialIndicador(TMP_FontAsset fuente)
+        {
+            if (materialIndicador != null) return materialIndicador;
+            if (_matIndicadorRuntime != null) return _matIndicadorRuntime;
+            var sh = Shader.Find("TextMeshPro/SRP/TMP_SDF-URP Unlit");
+            if (fuente == null || sh == null) return null;
+            _matIndicadorRuntime = new Material(fuente.material) { name = "Indicador_TMP_Runtime", shader = sh };
+            foreach (var p in new[] { "_OutlineColor1", "_OutlineColor2", "_OutlineColor3", "_UnderlayColor" })
+                if (_matIndicadorRuntime.HasProperty(p)) _matIndicadorRuntime.SetColor(p, Color.clear);
+            return _matIndicadorRuntime;
         }
 
         void AgregarObstaculoAlJugador()
@@ -262,6 +305,6 @@ namespace FICCT.NPC
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ReiniciarEstaticos() => _material = null;
+        static void ReiniciarEstaticos() { _material = null; _porColor.Clear(); }
     }
 }

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using FICCT.Core;
 using FICCT.Emergencia;
 using UnityEngine;
@@ -15,7 +16,8 @@ namespace FICCT.Jugador
 
         [Tooltip("Segundos que se muestran los avisos grandes")] public float duracionAviso = 6f;
 
-        GUIStyle _centro, _esquina, _alerta, _sombra, _sombraEsquina, _sombraAlerta, _avisoEstilo, _sombraAviso, _miraAviso, _chico, _chicoOscuro, _grande;
+        GUIStyle _centro, _esquina, _alerta, _sombra, _sombraEsquina, _sombraAlerta, _avisoEstilo, _sombraAviso, _miraAviso, _chico, _chicoOscuro, _grande,
+            _objTitulo, _objPrincipal, _objTarea;
         GameManager _gm;
         SaludJugador _salud;
         ExtintorJugador _ext;
@@ -26,6 +28,7 @@ namespace FICCT.Jugador
         {
             if (interactor == null) interactor = GetComponent<InteractorJugador>();
             _salud = GetComponent<SaludJugador>();
+            useGUILayout = false; // el HUD no usa GUILayout: se salta el evento Layout
         }
 
         void Start()
@@ -88,10 +91,58 @@ namespace FICCT.Jugador
             _chicoOscuro.normal.textColor = new Color(0.1f, 0.1f, 0.15f);
             _grande = new GUIStyle(_centro) { fontSize = 44 };
             _grande.normal.textColor = new Color(1f, 0.2f, 0.15f);
+            _objTitulo = new GUIStyle(_chico) { fontSize = 13 };
+            _objTitulo.normal.textColor = new Color(1f, 0.72f, 0.25f);
+            _objPrincipal = new GUIStyle(_esquina) { fontSize = 18, wordWrap = true };
+            _objPrincipal.normal.textColor = Color.white;
+            _objTarea = new GUIStyle(_chico) { fontSize = 14, fontStyle = FontStyle.Normal, wordWrap = true };
+        }
+
+        static float AnchoObjetivos(float w) => Mathf.Clamp(w * 0.3f, 280f, 400f);
+
+        /// <summary>Panel arriba a la derecha: objetivo actual y tareas (■ hecha, □ pendiente).</summary>
+        // Rendimiento: los objetivos se recalculan 4 veces por segundo, no en cada frame.
+        const float PeriodoObjetivos = 0.25f;
+        float _objHasta = -1f, _objAncho;
+        string _objTexto;
+        float _objAltoPrincipal;
+        readonly List<(string texto, bool hecha)> _objLineas = new List<(string, bool)>();
+
+        void DibujarObjetivos(float w, GameManager gm)
+        {
+            float ancho = AnchoObjetivos(w);
+            const float x0 = 16f, interlinea = 22f;
+            if (Time.unscaledTime >= _objHasta || !Mathf.Approximately(ancho, _objAncho))
+            {
+                _objHasta = Time.unscaledTime + PeriodoObjetivos;
+                _objAncho = ancho;
+                _objTexto = ObjetivosJugador.Principal(gm, _ext, GestorHumo.Instance);
+                _objLineas.Clear();
+                if (_objTexto != null)
+                {
+                    _objAltoPrincipal = _objPrincipal.CalcHeight(new GUIContent(_objTexto), ancho - 2 * x0);
+                    foreach (var t in ObjetivosJugador.Tareas(gm, _ext)) _objLineas.Add(((t.Hecha ? "■  " : "□  ") + t.Texto, t.Hecha));
+                }
+            }
+            if (_objTexto == null) return;
+            float x = w - ancho - 16f, y = 12f;
+            float hp = _objAltoPrincipal;
+            float alto = 28f + hp + 8f + _objLineas.Count * interlinea + 8f;
+            Rellenar(new Rect(x, y, ancho, alto), new Color(0f, 0f, 0f, 0.5f));
+            GUI.Label(new Rect(x + x0, y + 6f, ancho, 20f), "OBJETIVO", _objTitulo);
+            GUI.Label(new Rect(x + x0, y + 24f, ancho - 2 * x0, hp), _objTexto, _objPrincipal);
+            float ty = y + 24f + hp + 8f;
+            foreach (var (texto, hecha) in _objLineas)
+            {
+                _objTarea.normal.textColor = hecha ? new Color(0.45f, 0.95f, 0.5f) : new Color(0.88f, 0.9f, 0.92f);
+                GUI.Label(new Rect(x + x0, ty, ancho - 2 * x0, interlinea), texto, _objTarea);
+                ty += interlinea;
+            }
         }
 
         void OnGUI()
         {
+            if (Event.current.type != EventType.Repaint) return; // solo dibuja: no hay controles que reciban eventos
             CrearEstilos();
             float w = Screen.width, h = Screen.height;
             var gm = GameManager.Instance;
@@ -120,6 +171,7 @@ namespace FICCT.Jugador
                 Sombreado(new Rect(0, h / 2f + 60f, w, 30f), interactor.AvisoActual, _miraAviso);
 
             if (gm == null) return;
+            DibujarObjetivos(w, gm);
 
             // Estado del simulacro
             string texto;
@@ -144,7 +196,8 @@ namespace FICCT.Jugador
                     estilo = gm.EvacuacionExitosa ? _esquina : _alerta;
                     break;
             }
-            var r = new Rect(16f, 12f, w - 32f, 32f);
+            float anchoIzq = w - AnchoObjetivos(w) - 48f;
+            var r = new Rect(16f, 12f, anchoIzq, 60f);
             GUI.Label(new Rect(r.x + 1, r.y + 1, r.width, r.height), texto, estilo == _alerta ? _sombraAlerta : _sombraEsquina);
             GUI.Label(r, texto, estilo);
 
@@ -161,7 +214,7 @@ namespace FICCT.Jugador
                     var res = gm.Resultado;
                     conteo += $"   ·   No llegaron {res.noLlegaron}   ·   Sin rescatar {res.atrapadasSinRescatar}";
                 }
-                var rc = new Rect(16f, 42f, w - 32f, 28f);
+                var rc = new Rect(16f, 42f, anchoIzq, 28f);
                 GUI.Label(new Rect(rc.x + 1, rc.y + 1, rc.width, rc.height), conteo, _sombraEsquina);
                 GUI.Label(rc, conteo, _esquina);
             }

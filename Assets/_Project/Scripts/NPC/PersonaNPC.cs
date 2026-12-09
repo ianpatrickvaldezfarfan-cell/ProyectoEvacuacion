@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using FICCT.Core;
 using FICCT.Interaccion;
+using TMPro;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -37,6 +38,10 @@ namespace FICCT.NPC
         public float velocidadRutina = 1.3f;
         public float velocidadEvacuacion = 2.2f;
         public float velocidadSiguiendo = 3.6f;
+        [Tooltip("El marcador (?, ¡AYUDA!, Te sigue) solo se muestra a menos de esta distancia de la cámara (m)")]
+        public float distanciaIndicador = 12f;
+        /// <summary>El marcador está activo y lo bastante cerca para verse.</summary>
+        public bool IndicadorVisible { get; private set; }
         [Tooltip("Segundos que tarda en reaccionar a la alarma")] public float retrasoReaccion = 2f;
         [Tooltip("Probabilidad de elegir la salida con la ruta más corta (si no, la otra)")]
         [Range(0, 1)] public float probRutaCorta = 0.7f;
@@ -66,7 +71,8 @@ namespace FICCT.NPC
         NavMeshObstacle _obstaculo;
         CapsuleCollider _colisor;
         Transform _modelo, _indicador;
-        TextMesh _textoIndicador;
+        TMP_Text _textoIndicador;
+        Renderer _rendIndicador;
         Light _baliza;
         Camera _cam;
         GameManager _gm;
@@ -94,7 +100,8 @@ namespace FICCT.NPC
             _indicador = transform.Find("Indicador");
             if (_indicador != null)
             {
-                _textoIndicador = _indicador.GetComponent<TextMesh>();
+                _textoIndicador = _indicador.GetComponentInChildren<TMP_Text>(true);
+                _rendIndicador = _textoIndicador != null ? _textoIndicador.GetComponent<Renderer>() : null;
                 _baliza = _indicador.GetComponentInChildren<Light>(true);
             }
             _fase = Random.value * 10f;
@@ -631,6 +638,12 @@ namespace FICCT.NPC
         {
             if (_indicador == null || !_indicador.gameObject.activeSelf) return;
             if (_cam == null) _cam = Camera.main;
+            // Solo se ve de cerca (el texto, además, respeta la profundidad: no atraviesa paredes).
+            bool cerca = _cam != null && (_cam.transform.position - transform.position).sqrMagnitude < distanciaIndicador * distanciaIndicador;
+            IndicadorVisible = cerca;
+            if (_rendIndicador != null) _rendIndicador.enabled = cerca;
+            if (_baliza != null) _baliza.enabled = cerca && Estado == EstadoNPC.Atrapado;
+            if (!cerca) return;
             float alto = Estado == EstadoNPC.Atrapado ? 1.2f : 2.25f;
             var baseInd = Estado == EstadoNPC.Atrapado ? transform.position + transform.forward * 0.85f : transform.position;
             _indicador.position = baseInd + Vector3.up * (alto + Mathf.Sin(Time.time * 3f + _fase) * 0.06f);

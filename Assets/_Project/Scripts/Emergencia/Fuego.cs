@@ -221,9 +221,11 @@ namespace FICCT.Emergencia
             _col.radius = Mathf.Max(0.35f, Radio);
             _col.height = Mathf.Max(alto, _col.radius * 2f);
             _col.center = new Vector3(0f, alto / 2f, 0f);
-            _obs.radius = EsGrande ? 1.3f : Mathf.Max(0.35f, Radio + 0.1f);
-            _obs.height = 2f;
-            _obs.center = Vector3.up;
+            // Rendimiento: cada cambio del obstáculo (carve) rehace losas del NavMesh; el radio va en pasos de 15 cm
+            // y solo se asigna si cambia (antes se re-tallaba en cada frame mientras el fuego crecía).
+            float radioObs = EsGrande ? 1.3f : Mathf.Max(0.35f, Mathf.Ceil((Radio + 0.1f) / 0.15f) * 0.15f);
+            if (!Mathf.Approximately(_obs.radius, radioObs)) _obs.radius = radioObs;
+            if (!Mathf.Approximately(_obs.height, 2f)) { _obs.height = 2f; _obs.center = Vector3.up; }
         }
 
         /// <summary>

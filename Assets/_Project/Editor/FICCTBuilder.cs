@@ -52,7 +52,7 @@ using UnityEngine.SceneManagement;
 
 namespace FICCT.EditorTools
 {
-    public static class FICCTBuilder
+    public static partial class FICCTBuilder
     {
         // =====================================================================
         //  MEDIDAS (estimadas, ver FICCT_LAYOUT.md). Todas en metros.
@@ -302,7 +302,8 @@ namespace FICCT.EditorTools
             foreach (var viejo in escena.GetRootGameObjects().Where(g => g.name == NombreRaiz).ToList())
             {
                 var ajenos = viejo.GetComponentsInChildren<MonoBehaviour>(true)
-                    .Where(c => c != null && !(c is NavMeshSurface) && !(c is NavMeshModifier))
+                    .Where(c => c != null && !(c is NavMeshSurface) && !(c is NavMeshModifier) && !(c is TMP_Text) &&
+                                !(c.GetType().Namespace ?? "").StartsWith("UnityEngine.Rendering")) // los pone el propio builder
                     .Select(c => c.GetType().Name + " en '" + c.name + "'").Distinct().ToList();
                 if (ajenos.Count > 0)
                     Debug.LogWarning("[FICCT] Se descartan componentes añadidos a mano dentro de " + NombreRaiz +
@@ -314,6 +315,7 @@ namespace FICCT.EditorTools
             CrearMateriales();
             ConfigurarAgente();
             _salas.Clear();
+            _montajes.Clear();
 
             var raiz = new GameObject(NombreRaiz);
             SceneManager.MoveGameObjectToScene(raiz, escena);
@@ -329,11 +331,15 @@ namespace FICCT.EditorTools
             ConstruirFachada(raiz.transform);
             ConstruirExterior(raiz.transform);
             ConstruirIluminacion(raiz.transform);
+            ConstruirMapas(raiz.transform);
+            ApoyarMontajes(raiz.transform);
+            MarcarEstaticos(raiz.transform);
 
             if (nueva) EncuadrarCamara(escena);
 
             AssetDatabase.SaveAssets();
             Hornear(raiz);
+            HornearOclusion();
             EditorSceneManager.MarkSceneDirty(escena);
             EditorSceneManager.SaveScene(escena);
 
@@ -546,13 +552,14 @@ namespace FICCT.EditorTools
         /// dobleCara = también un texto en la cara trasera (girado 180°, se lee bien desde atrás).
         /// </summary>
         static void Letrero(Transform padre, string nombre, string texto, Vector3 pos, Vector3 haciaLector, Material placa, Color colorTexto,
-            float ancho = 0.7f, float alto = 0.22f, bool dobleCara = false, float grosor = 0.02f)
+            float ancho = 0.7f, float alto = 0.22f, bool dobleCara = false, float grosor = 0.02f, bool apoyar = true)
         {
             var g = new GameObject(nombre);
             g.transform.SetParent(padre, false);
             g.transform.position = pos;
             // +Z local apunta hacia la placa (lejos del lector): la cara frontal es la de -Z.
             g.transform.rotation = Quaternion.LookRotation(-haciaLector.normalized, Vector3.up);
+            if (apoyar) Montar(g.transform, -haciaLector.normalized);
             var pl = Caja("Placa", g.transform, pos, V(ancho, alto, grosor), placa, false);
             pl.transform.localRotation = Quaternion.identity;
             pl.transform.localPosition = Vector3.zero;
@@ -562,14 +569,19 @@ namespace FICCT.EditorTools
             if (dobleCara) TextoLetrero(g.transform, "Texto_Atras", texto, z, true, ancho, alto, colorTexto);
         }
 
-        static void TextoLetrero(Transform placa, string nombre, string texto, float z, bool atras, float ancho, float alto, Color color)
+        static TextMeshPro TextoLetrero(Transform placa, string nombre, string texto, float z, bool atras, float ancho, float alto, Color color) =>
+            TextoEnPlaca(placa, nombre, texto, V(0, 0, z), atras, new Vector2(ancho * 0.9f, alto * 0.78f), color);
+
+        /// <summary>Texto TMP 3D en una placa: 'centro' en coordenadas locales de la placa, 'tam' = rectángulo (m)
+        /// donde se ajusta (autosize).</summary>
+        static TextMeshPro TextoEnPlaca(Transform placa, string nombre, string texto, Vector3 centro, bool atras, Vector2 tam, Color color)
         {
             var go = new GameObject(nombre, typeof(RectTransform));
             go.transform.SetParent(placa, false);
             var rt = (RectTransform)go.transform;
             rt.pivot = new Vector2(0.5f, 0.5f);
-            rt.sizeDelta = new Vector2(ancho * 0.9f, alto * 0.78f);
-            rt.localPosition = V(0, 0, z);
+            rt.sizeDelta = tam;
+            rt.localPosition = centro;
             // El texto de TMP se lee mirando hacia su +Z: el de atrás se gira 180° en Y.
             rt.localRotation = atras ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity;
 
@@ -592,6 +604,7 @@ namespace FICCT.EditorTools
             mr.lightProbeUsage = LightProbeUsage.Off;
             mr.reflectionProbeUsage = ReflectionProbeUsage.Off;
             tmp.ForceMeshUpdate();
+            return tmp;
         }
 
         // ---------------------------------------------------------------------
@@ -605,6 +618,7 @@ namespace FICCT.EditorTools
             var g = new GameObject(nombre);
             g.transform.SetParent(padre, false);
             g.transform.SetPositionAndRotation(superficie + normal * 0.07f, Quaternion.LookRotation(normal, Vector3.up));
+            Montar(g.transform, -normal);
             var caja = Caja("Caja", g.transform, g.transform.position, V(0.26f, 0.26f, 0.12f), mSirena, false);
             caja.transform.localRotation = Quaternion.identity;
             var lente = Caja("Lente", g.transform, g.transform.position, V(0.16f, 0.1f, 0.06f), mLenteSirena, false);
@@ -641,6 +655,7 @@ namespace FICCT.EditorTools
             var g = new GameObject(nombre);
             g.transform.SetParent(padre, false);
             g.transform.SetPositionAndRotation(superficie + normal * 0.045f, Quaternion.LookRotation(normal, Vector3.up));
+            Montar(g.transform, -normal);
             var caja = Caja("Caja", g.transform, g.transform.position, V(0.2f, 0.26f, 0.09f), mSirena); // con colisor: se apunta con E
             caja.transform.localRotation = Quaternion.identity;
             var piv = new GameObject("Palanca");
@@ -659,6 +674,7 @@ namespace FICCT.EditorTools
             g.transform.SetParent(padre, false);
             float r = DiametroExtintor / 2f;
             g.transform.SetPositionAndRotation(superficiePiso + normal * (r + 0.03f), Quaternion.LookRotation(normal, Vector3.up));
+            Montar(g.transform, -normal);
             var p0 = g.transform.position;
             var up = Vector3.up;
             Cilindro("Cuerpo", g.transform, p0 + up * AlturaExtintor, DiametroExtintor, AltoExtintor, mSirena); // con colisor: se apunta con E
@@ -705,12 +721,14 @@ namespace FICCT.EditorTools
 
         /// <summary>Señal luminosa de SALIDA: carcasa blanca + panel (quad) con la textura de la variante.
         /// 'pos' = punto del muro (o del aire, si cuelga) donde va la señal; 'haciaLector' = hacia dónde mira.</summary>
-        static void SenalSalida(Transform padre, string nombre, string variante, Vector3 pos, Vector3 haciaLector)
+        static void SenalSalida(Transform padre, string nombre, string variante, Vector3 pos, Vector3 haciaLector, bool colgada = false)
         {
             var n = haciaLector.normalized;
             var g = new GameObject(nombre);
             g.transform.SetParent(padre, false);
-            g.transform.SetPositionAndRotation(pos + n * 0.045f, Quaternion.LookRotation(-n, Vector3.up));
+            g.transform.SetPositionAndRotation(colgada ? pos : pos + n * 0.045f, Quaternion.LookRotation(-n, Vector3.up));
+            // De pared: se apoya en el muro que tiene detrás. Colgada: el apoyo le agrega varillas hasta el techo.
+            Montar(g.transform, colgada ? Vector3.up : -n, colgada);
             var carcasa = Caja("Carcasa", g.transform, g.transform.position, V(AnchoSenal + 0.05f, AltoSenal + 0.05f, 0.05f), mPalanca, false);
             carcasa.transform.localRotation = Quaternion.identity;
             carcasa.transform.localPosition = V(0f, 0f, 0.026f);
@@ -804,9 +822,11 @@ namespace FICCT.EditorTools
             var esc = Grupo("Luces_Emergencia_Nucleo", raiz.Find("Nucleo_Vertical") ?? raiz);
             for (int k = 0; k < PisosSuperiores; k++)
             {
+                // Sobre cada descanso no hay losa cercana (el hueco de la escalera es de doble altura): el equipo va en
+                // la cara interior del muro extremo del núcleo (X = T), a 2.2 m sobre el descanso, alumbrando hacia él.
                 float yDesc = Y(k) + AltoPiso / 2f;
-                LuzEmergencia(esc, $"LuzEmergencia_Escalera_{NombrePiso(k)}-{NombrePiso(k + 1)}",
-                    V((TramoAX0 + TramoBX1) / 2f, yDesc + 2.4f, EscZDesc + FondoDescanso / 2f), ColorEmergenciaNaranja, 6f);
+                LuzEmergenciaPared(esc, $"LuzEmergencia_Escalera_{NombrePiso(k)}-{NombrePiso(k + 1)}",
+                    V(TramoAX0, yDesc + 2.2f, EscZDesc + FondoDescanso / 2f), Vector3.right, ColorEmergenciaNaranja, 6f);
                 emergencia++;
             }
             var pb = raiz.Find("PB") ?? raiz;
@@ -824,6 +844,7 @@ namespace FICCT.EditorTools
             var g = new GameObject(nombre);
             g.transform.SetParent(padre, false);
             g.transform.position = techo;
+            Montar(g.transform, Vector3.up);
             Vector3 tam(float corto, float alto, float largo) => largoX ? V(largo, alto, corto) : V(corto, alto, largo);
             var c = Caja("Carcasa", g.transform, techo + Vector3.down * 0.03f, tam(0.3f, 0.06f, 1.24f), mLuminaria, false);
             c.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
@@ -863,6 +884,31 @@ namespace FICCT.EditorTools
             }
             var l = Foco(g.transform, "Luz", techo + Vector3.down * 0.16f, color, IntensidadLuzEmergencia, rango, 130f);
             l.enabled = false;
+            Montar(g.transform, Vector3.up);
+        }
+
+        /// <summary>Equipo de emergencia de pared (escalera): caja contra el muro, lentes abajo y foco hacia abajo y
+        /// hacia afuera. 'superficie' = punto de la cara del muro; 'normal' = hacia el ambiente.</summary>
+        static void LuzEmergenciaPared(Transform padre, string nombre, Vector3 superficie, Vector3 normal, Color color, float rango)
+        {
+            var n = normal.normalized;
+            var g = new GameObject(nombre);
+            g.transform.SetParent(padre, false);
+            g.transform.SetPositionAndRotation(superficie + n * 0.06f, Quaternion.LookRotation(n, Vector3.up));
+            var caja = Caja("Caja", g.transform, g.transform.position, V(0.36f, 0.13f, 0.12f), mLuzEmergenciaCaja, false);
+            caja.transform.localRotation = Quaternion.identity;
+            caja.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
+            for (int i = -1; i <= 1; i += 2)
+            {
+                var lente = Caja("Lente", g.transform, g.transform.position, V(0.09f, 0.04f, 0.08f), mLuzEmergenciaLente, false);
+                lente.transform.localRotation = Quaternion.identity;
+                lente.transform.localPosition = V(0.1f * i, -0.085f, 0.01f);
+                lente.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
+            }
+            var l = Foco(g.transform, "Luz", g.transform.position + Vector3.down * 0.12f + n * 0.08f, color, IntensidadLuzEmergencia, rango, 130f);
+            l.transform.rotation = Quaternion.LookRotation((Vector3.down * 0.8f + n * 0.6f).normalized, n);
+            l.enabled = false;
+            Montar(g.transform, -n);
         }
 
         // ---------------------------------------------------------------------
@@ -1241,9 +1287,9 @@ namespace FICCT.EditorTools
             var sen = Grupo("PB_Senales_Salida", piso);
             SenalSalida(sen, "Senal_Salida_Principal", "Salida_Abajo", V(PuertaPrincipalX, y + AltoPuerta + 0.35f, T), Vector3.forward);
             SenalSalida(sen, "Senal_Salida_Emergencia", "Emergencia_Abajo", V(xEmerg, y + AltoPuerta + 0.35f, W - T), Vector3.back);
-            SenalSalida(sen, "Senal_Salida_Hall", "Salida_Arriba", V(PuertaPrincipalX, y + 2.75f, 4.5f), Vector3.forward);
-            SenalSalida(sen, "Senal_Salida_Hall_Pasillo", "Salida_Arriba", V(PB_FinHallX - 1.0f, y + 2.75f, AnchoPasillo / 2f), Vector3.right);
-            SenalSalida(sen, "Senal_Salida_Pasillo_Emergencia", "Emergencia_Arriba", V(PB_FinTiendaX - 4f, y + 2.75f, AnchoPasillo / 2f), Vector3.left);
+            SenalSalida(sen, "Senal_Salida_Hall", "Salida_Arriba", V(PuertaPrincipalX, y + 2.75f, 4.5f), Vector3.forward, colgada: true);
+            SenalSalida(sen, "Senal_Salida_Hall_Pasillo", "Salida_Arriba", V(PB_FinHallX - 1.0f, y + 2.75f, AnchoPasillo / 2f), Vector3.right, colgada: true);
+            SenalSalida(sen, "Senal_Salida_Pasillo_Emergencia", "Emergencia_Arriba", V(PB_FinTiendaX - 4f, y + 2.75f, AnchoPasillo / 2f), Vector3.left, colgada: true);
 
             // Alarma PB: escalera (muro de Docentes, cara al hall), pasillo largo, hall de entrada, biblioteca
             var al = Grupo("PB_Alarma", piso);
@@ -1579,7 +1625,7 @@ namespace FICCT.EditorTools
             foreach (float lado in new[] { -1f, 1f })
                 Caja("Poste_Letrero", pe.Muebles, V(lx, 1.25f, lz + lado * (anchoPE / 2f + 0.05f)), V(0.1f, 2.5f, 0.1f), mMetal);
             Letrero(pe.T, "Letrero_PuntoEncuentro", "PUNTO DE\nENCUENTRO", V(lx, 2.0f, lz), Vector3.right, mZonaEncuentro, Color.white,
-                anchoPE, altoPE, dobleCara: true, grosor: 0.04f);
+                anchoPE, altoPE, dobleCara: true, grosor: 0.04f, apoyar: false); // va entre sus dos postes
 
             // Sirena exterior (más suave) en un poste junto a la zona, mirando al edificio
             float sz = z.yMin - 0.6f;
