@@ -20,6 +20,16 @@ namespace FICCT.Core
         public const string SalaPuntoEncuentro = "PuntoEncuentro";
         public const string SalidaPrincipal = "Salida_Principal";
         public const string SalidaEmergencia = "Salida_Emergencia";
+        /// <summary>Galería abierta de la PB hacia el estacionamiento (entre los pilotes).</summary>
+        public const string SalidaLateral = "Salida_Lateral";
+        /// <summary>Todas las salidas del edificio (salas bajo "Salidas" con destinos y "Umbral_Puerta").</summary>
+        public static readonly string[] Salidas = { SalidaPrincipal, SalidaLateral, SalidaEmergencia };
+
+        /// <summary>Nombre legible de una salida ("la salida principal"...).</summary>
+        public static string NombreSalida(string salida) =>
+            salida == SalidaPrincipal ? "la salida principal" :
+            salida == SalidaEmergencia ? "la salida de emergencia" :
+            salida == SalidaLateral ? "la salida lateral (galería)" : salida;
 
         static Transform _raiz;
         static Dictionary<string, Transform> _salas;

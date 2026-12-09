@@ -23,10 +23,10 @@ namespace FICCT.EditorTools
     {
         public const string NombreRaiz = "Gameplay";
 
-        // Punto de aparición del jugador: hall de entrada de la PB, mirando hacia escaleras/ascensores.
-        public static float SpawnX = 14f;
-        public static float SpawnZ = 5f;
-        public static float SpawnYaw = -90f;
+        // Punto de aparición del jugador: hall de entrada de la PB (layout v2), mirando hacia el núcleo (+X).
+        public static float SpawnX = 4.5f;
+        public static float SpawnZ = 8f;
+        public static float SpawnYaw = 90f;
 
         [MenuItem("FICCT/Crear o completar Gameplay")]
         public static void CrearDesdeMenu()
@@ -103,9 +103,6 @@ namespace FICCT.EditorTools
             if (senal == null) senal = Hijo(t, "Senalizacion").transform;
             var ss = senal.GetComponent<SistemaSenalizacion>();
             if (ss == null) ss = senal.gameObject.AddComponent<SistemaSenalizacion>();
-            // Las dos señales del hall de PB apuntan a la salida principal: también se ponen en rojo con el derrumbe.
-            foreach (var n in new[] { "Senal_Salida_Principal", "Senal_Salida_Hall", "Senal_Salida_Hall_Pasillo" })
-                if (!ss.senalesSalidaPrincipal.Contains(n)) { ss.senalesSalidaPrincipal.Add(n); EditorUtility.SetDirty(ss); }
             if (t.Find("Iluminacion") == null) Hijo(t, "Iluminacion").AddComponent<SistemaIluminacion>();
             AsegurarPostProceso(t);
             AplicarAnochecer(esc, false);
@@ -125,9 +122,104 @@ namespace FICCT.EditorTools
                 if (g != raiz && g.name == "Main Camera" && g.GetComponent<Camera>() != null && g.transform.childCount == 0)
                     Undo.DestroyObjectImmediate(g);
 
+            MigrarReferencias(esc, t);
+
             AsegurarEnBuildSettings(FICCTBuilder.RutaEscena);
             EditorSceneManager.MarkSceneDirty(esc);
             return raiz;
+        }
+
+        // ------------------------------------------------------------------ migración de nombres (layout v1 → v2)
+        /// <summary>Cambios hechos por la última llamada a MigrarReferencias (los usan las pruebas).</summary>
+        public static readonly System.Collections.Generic.List<string> UltimaMigracion = new System.Collections.Generic.List<string>();
+
+        /// <summary>
+        /// Gameplay guarda nombres de salas y señales del edificio (serializados en la escena). Si el edificio cambió de
+        /// distribución, los que ya no existen se reemplazan por los valores por defecto actuales y se informa en la
+        /// consola. También recoloca al jugador si quedó fuera del hall de entrada de la PB. Sin edificio no hace nada.
+        /// </summary>
+        public static void MigrarReferencias(Scene esc, Transform t)
+        {
+            UltimaMigracion.Clear();
+            var edificio = esc.GetRootGameObjects().FirstOrDefault(g => g.name == FICCTBuilder.NombreRaiz);
+            if (edificio == null) return;
+            var todos = edificio.GetComponentsInChildren<Transform>(true);
+            var salas = new System.Collections.Generic.HashSet<string>(todos.Where(x => x.Find("Destinos") != null).Select(x => x.name));
+            var senales = new System.Collections.Generic.HashSet<string>(todos.Where(x => x.name.StartsWith("Senal_Salida_")).Select(x => x.name));
+
+            var gn = t.Find("NPCs")?.GetComponent<GestorNPCs>();
+            if (gn != null)
+            {
+                var malas = gn.grupos.Where(g => g == null || !salas.Contains(g.sala)).Select(g => g?.sala ?? "(vacío)").ToList();
+                if (malas.Count > 0 || gn.grupos.Count == 0)
+                {
+                    gn.grupos = GestorNPCs.GruposPorDefecto();
+                    EditorUtility.SetDirty(gn);
+                    UltimaMigracion.Add($"GestorNPCs.grupos: salas inexistentes ({string.Join(", ", malas.Distinct())}) → lista por defecto ({gn.grupos.Count} grupos)");
+                }
+            }
+
+            var gf = t.Find("Fuego")?.GetComponent<GestorFuego>();
+            if (gf != null)
+            {
+                if (!salas.Contains(gf.salaOrigen))
+                {
+                    UltimaMigracion.Add($"GestorFuego.salaOrigen: '{gf.salaOrigen}' → 'P4_Lab_43'");
+                    gf.salaOrigen = "P4_Lab_43";
+                    EditorUtility.SetDirty(gf);
+                }
+                var malas = gf.salasFuegosSueltos.Where(s => !salas.Contains(s)).ToList();
+                if (malas.Count > 0)
+                {
+                    gf.salasFuegosSueltos = new System.Collections.Generic.List<string>(GestorFuego.FuegosSueltosPorDefecto);
+                    EditorUtility.SetDirty(gf);
+                    UltimaMigracion.Add($"GestorFuego.salasFuegosSueltos: ({string.Join(", ", malas)}) → {string.Join(", ", gf.salasFuegosSueltos)}");
+                }
+            }
+
+            var bs = t.Find("RutaBloqueada")?.GetComponent<BloqueoSalida>();
+            if (bs != null && !salas.Contains(bs.salida))
+            {
+                UltimaMigracion.Add($"BloqueoSalida.salida: '{bs.salida}' → '{EdificioFICCT.SalidaPrincipal}'");
+                bs.salida = EdificioFICCT.SalidaPrincipal;
+                EditorUtility.SetDirty(bs);
+            }
+
+            var ss = t.Find("Senalizacion")?.GetComponent<SistemaSenalizacion>();
+            if (ss != null)
+            {
+                bool Ajustar(System.Collections.Generic.List<string> lista, string[] defecto, string campo)
+                {
+                    var nueva = lista.Where(senales.Contains).Union(defecto.Where(senales.Contains)).ToList();
+                    if (nueva.SequenceEqual(lista)) return false;
+                    UltimaMigracion.Add($"SistemaSenalizacion.{campo}: [{string.Join(", ", lista)}] → [{string.Join(", ", nueva)}]");
+                    lista.Clear();
+                    lista.AddRange(nueva);
+                    return true;
+                }
+                bool c = Ajustar(ss.senalesSalidaPrincipal, SistemaSenalizacion.PorDefectoPrincipal, "senalesSalidaPrincipal");
+                c |= Ajustar(ss.senalesSalidaLateral, SistemaSenalizacion.PorDefectoLateral, "senalesSalidaLateral");
+                c |= Ajustar(ss.senalesSalidaEmergencia, SistemaSenalizacion.PorDefectoEmergencia, "senalesSalidaEmergencia");
+                if (c) EditorUtility.SetDirty(ss);
+            }
+
+            // Jugador: debe empezar en el hall de entrada de la PB.
+            var jug = t.Find("Jugador");
+            var hall = todos.FirstOrDefault(x => x.name == "PB_Hall_Entrada")?.Find("Limites");
+            if (jug != null && hall != null)
+            {
+                var b = new Bounds(hall.position, hall.lossyScale);
+                var p = jug.position;
+                if (p.x < b.min.x || p.x > b.max.x || p.z < b.min.z || p.z > b.max.z)
+                {
+                    Undo.RecordObject(jug, "Recolocar jugador");
+                    jug.SetPositionAndRotation(new Vector3(SpawnX, FICCTBuilder.ElevacionPB + 0.02f, SpawnZ), Quaternion.Euler(0f, SpawnYaw, 0f));
+                    UltimaMigracion.Add($"Jugador: ({p.x:0.#}, {p.z:0.#}) fuera del hall de entrada → ({SpawnX}, {SpawnZ})");
+                }
+            }
+
+            if (UltimaMigracion.Count > 0)
+                Debug.Log("[GameplaySetup] Referencias actualizadas al edificio actual:\n  " + string.Join("\n  ", UltimaMigracion));
         }
 
         // ------------------------------------------------------------------ ambientación: anochecer (clase nocturna)

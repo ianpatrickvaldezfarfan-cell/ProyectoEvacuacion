@@ -87,7 +87,9 @@ namespace FICCT.NPC
         // Vigilancia de la ruta: destino actual y detección de "sin ruta" / atasco.
         Vector3 _objetivo;
         bool _conObjetivo;
-        float _timerVigia, _tQuieto, _redirigirEn = -1f;
+        float _timerVigia, _tQuieto, _tPendiente, _redirigirEn = -1f;
+        Vector3 _posVigia;
+        NavMeshPath _rutaSincrona;
 
         // ------------------------------------------------------------------ Ciclo de vida
 
@@ -105,6 +107,7 @@ namespace FICCT.NPC
                 _baliza = _indicador.GetComponentInChildren<Light>(true);
             }
             _fase = Random.value * 10f;
+            _timerVigia = Random.value * 0.5f; // desfasa las revisiones de ruta entre personas
         }
 
         void OnEnable() { if (!_todas.Contains(this)) _todas.Add(this); }
@@ -223,7 +226,7 @@ namespace FICCT.NPC
 
             // Una de cada tres veces pasa por el pasillo; las demás entra a otra sala (o se queda en la suya).
             Transform sala = null;
-            if (Random.value < 0.33f) sala = EdificioFICCT.BuscarSala(piso + "_Pasillo");
+            if (Random.value < 0.33f) sala = EdificioFICCT.BuscarSala(piso + "_Pasillo") ?? EdificioFICCT.BuscarSala(piso + "_Galeria");
             if (sala == null) sala = salas[Random.Range(0, salas.Count)];
 
             var d = EdificioFICCT.DestinoAleatorio(sala.name);
@@ -304,7 +307,7 @@ namespace FICCT.NPC
                     if (!_agente.pathPending && _agente.pathStatus != NavMeshPathStatus.PathComplete)
                     {
                         var otra = OtraSalida(SalidaElegida);
-                        if (otra != null && !SalidaBloqueadaPor(otra))
+                        if (otra != null)
                         {
                             SalidaElegida = otra;
                             IrASalida();
@@ -330,20 +333,29 @@ namespace FICCT.NPC
             MostrarIndicador(false);
         }
 
+        /// <summary>Salidas no bloqueadas ordenadas por largo de ruta (las inalcanzables al final).</summary>
+        List<(string salida, float largo)> SalidasPorDistancia(string excepto = null)
+        {
+            var r = new List<(string, float)>();
+            foreach (var s in EdificioFICCT.Salidas)
+            {
+                if (s == excepto || SalidaBloqueadaPor(s)) continue;
+                var ds = EdificioFICCT.Destinos(s);
+                if (ds.Length == 0) continue;
+                r.Add((s, LargoRuta(ds[0].position)));
+            }
+            r.Sort((a, b) => a.Item2.CompareTo(b.Item2));
+            return r;
+        }
+
         string ElegirSalida()
         {
-            var opciones = new List<string>();
-            foreach (var s in new[] { EdificioFICCT.SalidaPrincipal, EdificioFICCT.SalidaEmergencia })
-                if (!SalidaBloqueadaPor(s) && EdificioFICCT.Destinos(s).Length > 0) opciones.Add(s);
+            var opciones = SalidasPorDistancia();
             if (opciones.Count == 0) return null;
-            if (opciones.Count == 1) return opciones[0];
-
-            float l0 = LargoRuta(EdificioFICCT.Destinos(opciones[0])[0].position);
-            float l1 = LargoRuta(EdificioFICCT.Destinos(opciones[1])[0].position);
-            int corta = l0 <= l1 ? 0 : 1;
-            if (float.IsInfinity(l0) && float.IsInfinity(l1)) return opciones[Random.Range(0, 2)];
-            if (float.IsInfinity(l0 <= l1 ? l1 : l0)) return opciones[corta]; // la otra no es alcanzable
-            return Random.value < probRutaCorta ? opciones[corta] : opciones[1 - corta];
+            if (float.IsInfinity(opciones[0].largo)) return opciones[Random.Range(0, opciones.Count)].salida;
+            // La más corta casi siempre; a veces la que conoce (la segunda), si es alcanzable.
+            if (opciones.Count == 1 || float.IsInfinity(opciones[1].largo) || Random.value < probRutaCorta) return opciones[0].salida;
+            return opciones[1].salida;
         }
 
         void IrASalida()
@@ -365,7 +377,7 @@ namespace FICCT.NPC
         {
             if (Estado != EstadoNPC.Evacuando || Salio || SalidaElegida != salida) return;
             var otra = OtraSalida(salida);
-            if (otra == null || SalidaBloqueadaPor(otra)) return;
+            if (otra == null) return;
             SalidaElegida = otra;
             Redirigido = true;
             _gm?.NotificarRedireccion();
@@ -381,26 +393,61 @@ namespace FICCT.NPC
             _timerVigia -= dt;
             if (_timerVigia > 0f) return;
             _timerVigia = 0.5f;
-            if (!_conObjetivo || !_agente.enabled || !_agente.isOnNavMesh || _agente.pathPending || _redirigirEn >= 0f) return;
+            if (!_conObjetivo || !_agente.enabled || !_agente.isOnNavMesh || _redirigirEn >= 0f) { _tPendiente = 0f; return; }
+            if (_agente.pathPending)
+            {
+                // La búsqueda asíncrona de una ruta larga (de un piso alto al exterior) se reinicia cada vez que un fuego
+                // recorta el NavMesh por donde pasa: si tarda demasiado, la ruta se calcula de una vez y se asigna.
+                _tPendiente += 0.5f;
+                if (_tPendiente >= 2f) { _tPendiente = 0f; RutaSincrona(); }
+                return;
+            }
+            _tPendiente = 0f;
 
             float lejos = Mathf.Max(_agente.stoppingDistance + 0.6f, 1f);
             bool sinRuta = !_agente.hasPath && (transform.position - _objetivo).sqrMagnitude > lejos * lejos;
-            bool quieto = _agente.hasPath && _agente.velocity.sqrMagnitude < 0.04f && _agente.remainingDistance > lejos;
+            // Quieto = no avanza de verdad (el agente puede marcar velocidad mientras empuja contra otro en un rincón)
+            float avance = (transform.position - _posVigia).magnitude;
+            _posVigia = transform.position;
+            bool quieto = _agente.hasPath && avance < 0.1f && _agente.remainingDistance > lejos;
             _tQuieto = quieto ? _tQuieto + 0.5f : 0f;
 
             if (sinRuta)
             {
-                _agente.isStopped = false;
-                _agente.SetDestination(_objetivo);
+                // Sin ruta (p. ej. el recorte del NavMesh lo dejó desubicado y cada pedido devuelve una ruta vacía).
+                if (!RutaSincrona())
+                {
+                    _agente.isStopped = false;
+                    _agente.SetDestination(_objetivo);
+                }
             }
             else if (_tQuieto >= 4f)
             {
                 // Atasco (aglomeración en una esquina de la escalera): recalcula y cambia de prioridad para ceder/pasar.
                 _tQuieto = 0f;
                 _agente.avoidancePriority = Random.Range(20, 80);
-                _agente.ResetPath();
-                _agente.SetDestination(_objetivo);
+                if (!RutaSincrona())
+                {
+                    _agente.ResetPath();
+                    _agente.SetDestination(_objetivo);
+                }
             }
+        }
+
+        /// <summary>
+        /// Calcula la ruta al objetivo en el momento (sin la cola asíncrona) desde el punto del NavMesh bajo la persona, la
+        /// vuelve a ubicar en su polígono (un recorte del NavMesh puede dejarla desubicada) y le asigna la ruta.
+        /// </summary>
+        bool RutaSincrona()
+        {
+            if (!NavMesh.SamplePosition(transform.position, out var h, 1f, _agente.areaMask)) return false;
+            _rutaSincrona ??= new NavMeshPath();
+            if (!NavMesh.CalculatePath(h.position, _objetivo, _agente.areaMask, _rutaSincrona) ||
+                _rutaSincrona.status == NavMeshPathStatus.PathInvalid || _rutaSincrona.corners.Length < 2) return false;
+            _agente.Warp(h.position);
+            _agente.isStopped = false;
+            _tQuieto = 0f;
+            return _agente.SetPath(_rutaSincrona);
         }
 
         // ------------------------------------------------------------------ Desorientado / atrapado / siguiendo
@@ -581,9 +628,12 @@ namespace FICCT.NPC
             return NavMesh.SamplePosition(q, out var hit, 1f, NavMesh.AllAreas) ? hit.position : p;
         }
 
-        static string OtraSalida(string s) =>
-            s == EdificioFICCT.SalidaPrincipal ? EdificioFICCT.SalidaEmergencia :
-            s == EdificioFICCT.SalidaEmergencia ? EdificioFICCT.SalidaPrincipal : null;
+        /// <summary>La salida no bloqueada más cercana distinta de 's' (null si no hay).</summary>
+        string OtraSalida(string s)
+        {
+            var opciones = SalidasPorDistancia(s);
+            return opciones.Count > 0 ? opciones[0].salida : null;
+        }
 
         bool SalidaBloqueadaPor(string s) => _gm != null && _gm.SalidaBloqueada(s);
 

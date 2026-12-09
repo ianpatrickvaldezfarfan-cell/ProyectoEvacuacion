@@ -49,7 +49,8 @@ namespace FICCT.Emergencia
         public float margenEscalera = 2.2f;
 
         [Header("Fuegos sueltos (en otros pisos, para el extintor)")]
-        public List<string> salasFuegosSueltos = new List<string> { "PB_Centro_Sistemas", "P1_Oficina_CPD", "P2_Decanato" };
+        public List<string> salasFuegosSueltos = new List<string>(FuegosSueltosPorDefecto);
+        public static readonly string[] FuegosSueltosPorDefecto = { "PB_Centro_Sistemas", "P1_CPD", "P2_Direccion_Carrera" };
         [Min(0)] public float retrasoSueltos = 6f;
         public bool sueltosCrecen = false;
         [Min(1)] public float sueltosHastaGrande = 120f;
@@ -109,9 +110,8 @@ namespace FICCT.Emergencia
             var destinos = EdificioFICCT.Destinos(salaOrigen);
             if (destinos.Length == 0) { Debug.LogWarning($"[GestorFuego] Sala de origen '{salaOrigen}' no encontrada.", this); yield break; }
 
-            // Punto de origen: un Destino de la sala (las mesas con computadoras) que esté en el NavMesh.
-            Vector3 origen = destinos[Random.Range(0, destinos.Length)].position;
-            if (NavMesh.SamplePosition(origen, out var hit, 1f, NavMesh.AllAreas)) origen = hit.position;
+            // Punto de origen: un Destino de la sala (las mesas con computadoras) que no encierre a los demás.
+            Vector3 origen = ElegirOrigen(destinos);
             PrepararCandidatos(origen); // antes de que el primer fuego recorte el NavMesh
 
             Origen = NuevoFuego(origen, salaOrigen, origenHastaGrande, true, true, 0f);
@@ -156,11 +156,12 @@ namespace FICCT.Emergencia
                     {
                         if (!NavMesh.SamplePosition(d.position, out var h, 1f, NavMesh.AllAreas)) continue;
                         if (JuntoAEscalera(h.position, tramos)) { excluidos++; continue; }
-                        if (!NavMesh.CalculatePath(origen, h.position, NavMesh.AllAreas, ruta) || ruta.status != NavMeshPathStatus.PathComplete) continue;
+                        var pos = EsCirculacion(sala.name) ? ContraLaPared(h.position) : h.position;
+                        if (!NavMesh.CalculatePath(origen, pos, NavMesh.AllAreas, ruta) || ruta.status != NavMeshPathStatus.PathComplete) continue;
                         float l = 0f;
                         var c = ruta.corners;
                         for (int i = 1; i < c.Length; i++) l += Vector3.Distance(c[i - 1], c[i]);
-                        _candidatos.Add(new Candidato { pos = h.position, sala = sala.name, dist = l });
+                        _candidatos.Add(new Candidato { pos = pos, sala = sala.name, dist = l });
                     }
                 }
             _candidatos.Sort((a, b) => a.dist.CompareTo(b.dist));
@@ -179,6 +180,42 @@ namespace FICCT.Emergencia
                       string.Join(", ", _candidatos.Take(10).Select(c => $"{c.sala}({c.dist:0}m{(c.rumbo ? ",R" : "")})")));
         }
 
+        /// <summary>
+        /// Elige al azar un Destino de la sala de origen cuyo fuego (ya crecido) no corte la salida de los demás puestos:
+        /// entre las filas de mesas de un laboratorio, un fuego junto al pasillo de la fila dejaba encerrados a los del fondo.
+        /// </summary>
+        static Vector3 ElegirOrigen(Transform[] destinos)
+        {
+            const float radioCorte = 1.3f + 0.3f + 0.4f; // radio del recorte del fuego grande + agente + margen
+            Vector3? meta = null;
+            foreach (var s in EdificioFICCT.Salidas)
+            {
+                var ds = EdificioFICCT.Destinos(s);
+                if (ds.Length > 0) { meta = ds[0].position; break; }
+            }
+            var puntos = new List<Vector3>();
+            foreach (var d in destinos)
+                if (NavMesh.SamplePosition(d.position, out var h, 1f, NavMesh.AllAreas)) puntos.Add(h.position);
+            if (puntos.Count == 0) return destinos[Random.Range(0, destinos.Length)].position;
+            var rutas = new List<Vector3[]>();
+            if (meta.HasValue)
+            {
+                var r = new NavMeshPath();
+                foreach (var p in puntos)
+                    if (NavMesh.CalculatePath(p, meta.Value, NavMesh.AllAreas, r) && r.status == NavMeshPathStatus.PathComplete)
+                        rutas.Add(r.corners);
+            }
+            Vector3 mejor = puntos[Random.Range(0, puntos.Count)];
+            int menos = int.MaxValue;
+            foreach (var c in puntos.OrderBy(_ => Random.value))
+            {
+                int cortadas = rutas.Count(r => Vector3.Distance(r[0], c) > 0.5f && DistanciaARuta(c, r) < radioCorte);
+                if (cortadas < menos) { menos = cortadas; mejor = c; }
+                if (cortadas == 0) break;
+            }
+            return mejor;
+        }
+
         static float DistanciaARuta(Vector3 p, Vector3[] esquinas)
         {
             float min = float.MaxValue;
@@ -193,6 +230,30 @@ namespace FICCT.Emergencia
         }
 
         /// <summary>Límites de cada tramo de escalera (grupos "Escalera_*"), para no encender fuegos que la bloqueen.</summary>
+        static bool EsCirculacion(string sala) => sala.Contains("Pasillo") || sala.Contains("Hall");
+
+        /// <summary>
+        /// Arrima un fuego de pasillo/hall a la pared más cercana sin puertas al lado: en el eje de un pasillo de 3 m, el
+        /// recorte del NavMesh de un fuego crecido lo cerraba entero y dejaba aisladas las aulas del fondo.
+        /// </summary>
+        static Vector3 ContraLaPared(Vector3 p)
+        {
+            Vector3 mejor = p;
+            float mejorD = float.PositiveInfinity;
+            foreach (var dir in new[] { Vector3.forward, Vector3.back, Vector3.right, Vector3.left })
+            {
+                if (!NavMesh.Raycast(p, p + dir * 3f, out var hit, NavMesh.AllAreas) || hit.distance >= mejorD) continue;
+                var c = hit.position - dir * 0.1f;
+                bool puerta = false;
+                foreach (var col in Physics.OverlapSphere(c + Vector3.up, 1.6f, ~0, QueryTriggerInteraction.Collide))
+                    if (col.GetComponentInParent<FICCT.Interaccion.PuertaInteractiva>() != null) { puerta = true; break; }
+                if (puerta) continue;
+                mejor = c;
+                mejorD = hit.distance;
+            }
+            return mejor;
+        }
+
         static List<Bounds> TramosEscalera()
         {
             var lista = new List<Bounds>();
@@ -297,7 +358,7 @@ namespace FICCT.Emergencia
         }
 
         int MaxEn(string sala) =>
-            sala.Contains("Pasillo") || sala.Contains("Hall") || sala.Contains("Vestibulo") ? maxFuegosPorPasillo : maxFuegosPorSala;
+            sala.Contains("Pasillo") || sala.Contains("Hall") || sala.Contains("Galeria") ? maxFuegosPorPasillo : maxFuegosPorSala;
 
         static string NombreLegible(string sala)
         {

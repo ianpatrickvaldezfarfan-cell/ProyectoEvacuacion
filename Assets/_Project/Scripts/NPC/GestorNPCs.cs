@@ -70,18 +70,20 @@ namespace FICCT.NPC
         {
             // PB
             new GrupoNPC("PB_Biblioteca", 3), new GrupoNPC("PB_Hall_Entrada"), new GrupoNPC("PB_Centro_Sistemas"),
-            new GrupoNPC("PB_Tienda"),
+            new GrupoNPC("PB_Tienda"), new GrupoNPC("PB_Centro_Redes"), new GrupoNPC("PB_Oficina_Atencion"),
+            new GrupoNPC("PB_Sala_Docentes"),
             // P1
-            new GrupoNPC("P1_Aula_11"), new GrupoNPC("P1_Aula_13"), new GrupoNPC("P1_Aula_15"),
-            new GrupoNPC("P1_Oficina_CPD"), new GrupoNPC("P1_Espacio_Estudio"),
+            new GrupoNPC("P1_Aula_11"), new GrupoNPC("P1_Aula_13"), new GrupoNPC("P1_Aula_12"), new GrupoNPC("P1_Aula_16"),
+            new GrupoNPC("P1_CPD"), new GrupoNPC("P1_UAGD"), new GrupoNPC("P1_Sala_Descanso"),
             // P2
             new GrupoNPC("P2_Aula_21"), new GrupoNPC("P2_Aula_22"), new GrupoNPC("P2_Aula_24"), new GrupoNPC("P2_Aula_26"),
-            new GrupoNPC("P2_Decanato"),
+            new GrupoNPC("P2_Direccion_Carrera"), new GrupoNPC("P2_Sala_Descanso"),
             // P3
-            new GrupoNPC("P3_Aula_31"), new GrupoNPC("P3_Aula_33"), new GrupoNPC("P3_Aula_35"),
-            new GrupoNPC("P3_Aula_Pequena_A"), new GrupoNPC("P3_Direccion_Carrera"),
+            new GrupoNPC("P3_Aula_31"), new GrupoNPC("P3_Aula_33"), new GrupoNPC("P3_Aula_35"), new GrupoNPC("P3_Aula_36"),
+            new GrupoNPC("P3_Aula_37"), new GrupoNPC("P3_Decanato"),
             // P4
-            new GrupoNPC("P4_Lab_41"), new GrupoNPC("P4_Lab_43"), new GrupoNPC("P4_Lab_45"), new GrupoNPC("P4_Auditorio", 2),
+            new GrupoNPC("P4_Lab_41"), new GrupoNPC("P4_Lab_43"), new GrupoNPC("P4_Lab_45"), new GrupoNPC("P4_Lab_46"),
+            new GrupoNPC("P4_Auditorio", 2),
             // Desorientado
             new GrupoNPC("P2_Aula_25", 1, RolNPC.Desorientado),
             // Atrapadas / heridas
@@ -90,8 +92,13 @@ namespace FICCT.NPC
             new GrupoNPC("PB_Biblioteca", 1, RolNPC.Atrapado),
         };
 
+        // Iteraciones de búsqueda de rutas por frame (Unity usa 100): una ruta del P4 al exterior recorre miles de polígonos
+        // y, con ~40 personas pidiendo ruta a la vez al sonar la alarma, la cola tardaba demasiado.
+        const int IteracionesRutaPorFrame = 6000;
+
         void Start()
         {
+            NavMesh.pathfindingIterationsPerFrame = Mathf.Max(NavMesh.pathfindingIterationsPerFrame, IteracionesRutaPorFrame);
             if (!EdificioFICCT.Disponible)
             {
                 Debug.LogWarning("[GestorNPCs] No se encontró " + EdificioFICCT.NombreRaiz + "; no se crean personas.", this);

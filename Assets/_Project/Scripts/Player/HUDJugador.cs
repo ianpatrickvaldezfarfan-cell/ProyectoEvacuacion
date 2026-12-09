@@ -52,8 +52,7 @@ namespace FICCT.Jugador
 
         void AlBloquearse(string salida)
         {
-            string nombre = salida == EdificioFICCT.SalidaPrincipal ? "la salida principal"
-                : salida == EdificioFICCT.SalidaEmergencia ? "la salida de emergencia" : salida;
+            string nombre = EdificioFICCT.NombreSalida(salida);
             MostrarAviso($"¡Derrumbe! {char.ToUpper(nombre[0])}{nombre.Substring(1)} está bloqueada");
         }
 

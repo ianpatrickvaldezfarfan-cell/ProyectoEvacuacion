@@ -7,21 +7,29 @@
 //   Línea de comandos (con el editor cerrado):
 //         Unity.exe -batchmode -projectPath <proyecto> -executeMethod FICCT.EditorTools.FICCTBuilder.ConstruirDesdeLineaDeComandos -quit
 //
-// Convención de coordenadas (metros):
-//   X = largo del bloque. X=0 es el extremo del núcleo (escalera + ascensores); X=LargoEdificio es el extremo de los baños.
-//   Z = ancho del bloque. Z=0 es la fachada frontal (entrada con puente, pasillo de los pisos);
-//       Z=AnchoEdificio es la fachada posterior (salida de emergencia).
-//   Y = altura. Y=0 es el terreno; la PB está elevada ElevacionPB.
-//   Caminando por el pasillo hacia +X: a la IZQUIERDA (+Z) están las aulas y a la DERECHA (-Z) la fachada frontal.
+// Convención de coordenadas (metros), layout v2 (FICCT_LAYOUT.md):
+//   X = largo del bloque. X=0 es el EXTREMO DELANTERO angosto (entrada principal con rampa, murales y el balcón del P1
+//       encima); +X va hacia el fondo (plaza trasera, salida de emergencia). X=LargoEdificio es el extremo de los baños.
+//   Z = ancho del bloque. Mirando desde la entrada hacia el fondo (+X): Z=0 es el lado DERECHO (estacionamiento,
+//       galería abierta de la PB, punto de encuentro) y Z=AnchoEdificio el IZQUIERDO (paseo de ladrillo y cancha).
+//   Y = altura. Y=0 es el terreno; la PB está elevada ElevacionPB (un escalón).
+//   Núcleo vertical (escalera en U + 2 ascensores) entre XNucleo0 y XNucleo1; delante (X<XNucleo0) la zona propia de
+//   cada piso y detrás el pasillo CENTRAL de aulas (pares a la derecha, impares a la izquierda) hasta los baños.
 //
 // Jerarquía generada (resumen):
 //   FICCT_Edificio (NavMeshSurface)
 //     Exterior / Nucleo_Vertical / Fachada / Techo / Salidas / PuntoEncuentro
-//     PB, P1..P4  → cada sala es un GameObject "<Piso>_<Sala>" (p.ej. "P2_Aula_23", "PB_Biblioteca")
+//     PB, P1..P4  → cada sala es un GameObject "<Piso>_<Sala>" (p.ej. "P2_Aula_23", "P4_Lab_43", "PB_Biblioteca")
 //                   con hijos "Mobiliario" (no caminable), "Destinos" (Transforms vacíos para NPCs) y "Limites"
 //                   (vacío cuya escala es el volumen de la sala; lo usa el humo).
-//   Seguridad por piso (grupo "<Piso>_Alarma"): "Sirena_*", "Pulsador_*" y "Extintor_*" (solo geometría; el gameplay
-//   les agrega el comportamiento buscándolos por nombre).
+//   Seguridad por piso (grupo "<Piso>_Alarma"): "Sirena_*", "Pulsador_*", "Extintor_*" y "Gabinete_Incendio_*" (solo
+//   geometría; el gameplay les agrega el comportamiento buscándolos por nombre).
+//   Salidas (grupo "Salidas"): "Salida_Principal" (puente de la entrada), "Salida_Lateral" (galería abierta de la PB) y
+//   "Salida_Emergencia" (pasillo pequeño → plaza trasera), cada una con "Umbral_Puerta". "PuntoEncuentro" está en el
+//   estacionamiento.
+//   Archivos: FICCTBuilder.cs (medidas, materiales, primitivas, dispositivos, luces, muros, núcleo), .Elementos.cs
+//   (puertas, carteles, gabinetes...), .PlantaBaja.cs, .Pisos.cs (pisos 1-4, techo, fachada), .Exterior.cs,
+//   .Mobiliario.cs, .Mapas.cs, .Apoyos.cs (objetos montados) y .Estaticos.cs (batching / oclusión).
 //   Las puertas son pivotes "Puerta_*" (bisagra) abiertos 90°, con un hijo vacío "Cerrada" cuya rotación es la de
 //   la puerta cerrada (PuertaInteractiva la usa en tiempo de ejecución).
 //   Señales "Senal_Salida_*": carcasa + "Panel" (quad) con el material del Shader Graph SenalSalida (textura generada
@@ -59,75 +67,82 @@ namespace FICCT.EditorTools
         // =====================================================================
 
         // --- Bloque ---
-        public static float LargoEdificio = 60f;      // X
-        public static float AnchoEdificio = 14f;      // Z
+        public static float LargoEdificio = 60f;      // X (de la entrada al fondo)
+        public static float AnchoEdificio = 18f;      // Z (del estacionamiento al paseo)
         public static float AltoPiso = 3.5f;          // piso a piso
         public static int PisosSuperiores = 4;        // P1..P4 (además de la PB)
-        public static float ElevacionPB = 0.5f;       // la PB está sobre una plataforma (de ahí el puente)
+        public static float ElevacionPB = 0.15f;      // un escalón sobre el terreno (borde de la galería abierta)
         public static float EspesorLosa = 0.2f;
         public static float EspesorMuro = 0.2f;
         public static float AltoParapeto = 1.0f;
 
         // --- Puertas y ventanas ---
-        public static float AnchoPuerta = 1.2f;
-        public static float AltoPuerta = 2.2f;
-        public static float AnchoPuertaDoble = 2.0f;       // biblioteca, tienda
+        public static float AnchoPuerta = 1.0f;            // puerta simple (aulas pequeñas, baños, oficinas)
+        public static float AltoPuerta = 2.1f;
+        public static float AltoBanderola = 0.45f;         // paño de vidrio sobre las puertas de aula y de vidrio
+        public static float AnchoPuertaAula = 1.6f;        // puerta doble de madera de las aulas normales
+        public static float AnchoPuertaVidrio = 1.8f;      // puertas dobles de vidrio con marco de aluminio
+        public static float AnchoPuertaPasillo = 2.4f;     // puertas de vidrio esmerilado hall → pasillo de aulas
         public static float AnchoPuertaPrincipal = 3.0f;
-        public static float AnchoPuertaEmergencia = 1.8f;
         public static float AnchoPuertaBalcon = 1.6f;
-        public static float AnchoVentana = 1.6f;
-        public static float SeparacionVentanas = 2.5f;
-        public static float AlfeizarVentanaFrente = 0.9f;  // fachada frontal (pasillo)
-        public static float AltoVentanaFrente = 1.5f;
-        public static float AlfeizarVentanaFondo = 2.1f;   // fachada posterior (ventanas altas sobre las pizarras)
-        public static float AltoVentanaFondo = 0.7f;
-        public static float ProfundidadParasol = 0.6f;
+        public static float AnchoAberturaEmergencia = 2.4f; // abertura con persiana al fondo del pasillo pequeño
+        public static float AnchoVentana = 1.8f;
+        public static float SeparacionVentanas = 2.4f;
+        public static float AlfeizarVentana = 0.9f;        // ventanales de las fachadas largas
+        public static float AltoVentana = 1.7f;
+        public static float AlfeizarVentanaPasillo = 2.05f; // ventanas altas corredizas en los muros del pasillo
+        public static float AltoVentanaPasillo = 0.55f;
+        public static string CodigoModulo = "236";          // cartel azul de cada aula: "236 / aula NN"
 
-        // --- Núcleo vertical (extremo X=0) ---
-        public static float LargoNucleo = 10f;             // hall de escalera/ascensores en cada piso
+        // --- Núcleo vertical (cerca del extremo delantero) ---
+        public static float XNucleo0 = 10f;                // muro entre la zona propia del piso y el núcleo
+        public static float XNucleo1 = 20f;                // muro entre el núcleo y el pasillo de aulas
         public static float AnchoTramo = 1.6f;             // ancho de cada tramo de escalera
         public static float SeparacionTramos = 0.2f;       // muro entre tramos (escalera en U)
         public static float LargoTramo = 3.5f;             // proyección horizontal de cada tramo (pendiente ≈ 26.6°)
         public static float FondoDescanso = 1.6f;
         public static float AlturaEscalon = 0.175f;        // solo visual: la rampa es lo transitable
         public static bool MostrarEscalones = true;        // true: escalones visibles + rampa invisible con colisor
+        public static float AscensoresX0 = 10.7f;          // bloque gris de ascensores contra la fachada derecha
         public static float AnchoAscensor = 2.0f;
         public static float FondoAscensor = 2.4f;
         public static int CantidadAscensores = 2;
 
-        // --- Pisos 1-4 ---
-        public static float AnchoPasillo = 3.0f;           // pasillo largo junto a la fachada frontal (Z 0..AnchoPasillo)
-        public static int AulasPorPiso = 6;
-        public static float[] LargoZonaInicial = { 0f, 8f, 8f, 8f, 12f }; // por piso: CPD / oficinas / auditorio
-        public static float FinAulasX = 48f;               // donde termina la última aula
-        public static float InicioBanosX = 55f;            // bloque de baños hasta LargoEdificio
-        public static float FondoVestibulo = 9f;           // vestíbulo abierto frente a los baños (Z 0..FondoVestibulo)
-        public static float DivisionBanosZ = 5f;           // Mujeres Z<DivisionBanosZ (derecha), Hombres Z>DivisionBanosZ (izquierda)
+        // --- Pisos 1-4: pasillo central con aulas a ambos lados ---
+        public static float AnchoPasillo = 3.0f;           // centrado en el ancho del bloque
+        public static float LargoAulaPequena = 6.6f;       // x7 / x8 (al final del pasillo)
+        public static float LargoBanos = 5.0f;             // baños al final: Hombres a la izquierda, Mujeres a la derecha
+        public static float SeparacionPuertaAula = 1.5f;   // del muro de la aula (lado núcleo) al centro de su puerta
         public static int PisoBalcon = 1;
         public static int PisoAuditorio = 4;
         public static int PisoLaboratorios = 4;
-        public static int[] PisosConEspacioEstudio = { 1, 2 }; // los demás tienen aulas pequeñas
-        public static float BalconX0 = 4.4f, BalconX1 = 12f, BalconFondo = 2.5f, PuertaBalconX = 7f;
+        public static int[] PisosConSalaDescanso = { 1, 2 }; // en P3/P4 hay aulas pequeñas en su lugar
+        public static int AulaLaboratorioElectronica = 36;
+        public static float BalconFondo = 2.5f, BalconZ0 = 4f, BalconZ1 = 14f;
 
         // --- Planta baja ---
-        public static float PB_FinHallX = 22f;             // hall de entrada X LargoNucleo..PB_FinHallX
-        public static float PB_FondoHallZ = 9f;            // detrás del hall: Sala de Docentes y Centro de Sistemas
-        public static float PB_AsientosX0 = 18f;           // espacio con asientos a la derecha de la entrada
-        public static float PB_FinBibliotecaX = 40f;
-        public static float PB_FinRedesX = 47f;
-        public static float PB_FinTiendaX = 54f;           // aquí termina el pasillo principal
-        public static float PB_AnchoPasilloPequeno = 2.4f; // pasillo hacia la salida de emergencia
-        public static float PuertaPrincipalX = 16f;
+        public static float PB_FinAsientosZ = 4.5f;        // zona de asientos a la derecha de la entrada (Z T..)
+        public static float PB_SistemasZ0 = 12f;           // Centro Interno de Sistemas: adelante a la izquierda
+        public static float PB_FinHallX = 16.5f;           // pared de la ventanilla (Oficina de Atención) al fondo del hall
+        public static float PB_AnchoGaleria = 3.5f;        // galería abierta hacia el estacionamiento (Z 0..)
+        public static float PB_FinBibliotecaX = 38f;
+        public static float PB_FinRedesX = 44f;
+        public static float PB_FinTiendaX = 49f;           // fin de la galería; sigue el pasillo pequeño de Informática
         public static float PuertaBibliotecaX = 26f;
-        public static float LargoPuente = 5f;
-        public static float LargoRampaEmergencia = 3.5f;
+        public static float AnchoPuertaBiblioteca = 2.2f;
+        public static float LargoPuente = 6f;              // rampa/puente de la entrada sobre el jardín
+        public static float FondoJardinFrontal = 4f;
 
         // --- Exterior (Rect en el plano X-Z: x = X, y = Z) ---
-        public static Rect Terreno = Rect.MinMaxRect(-35f, -25f, 80f, 60f);
-        public static Rect PatioLadrillo = Rect.MinMaxRect(-22f, -7f, -3f, 16f);
-        public static Rect ZonaPuntoEncuentro = Rect.MinMaxRect(-18f, -2f, -8f, 8f);
-        public static Rect Cancha = Rect.MinMaxRect(10f, 30f, 50f, 52f);
-        public static float FondoJardin = 4f;
+        public static Rect Terreno = Rect.MinMaxRect(-30f, -40f, 92f, 56f);
+        public static Rect PlazaDelantera = Rect.MinMaxRect(-17f, -3f, -4f, 21f);
+        public static Rect Estacionamiento = Rect.MinMaxRect(-4f, -34f, 62f, -1.2f);
+        public static Rect ZonaPuntoEncuentro = Rect.MinMaxRect(22f, -27f, 34f, -19f); // ≥15 m de la fachada
+        public static Rect PlazaTrasera = Rect.MinMaxRect(60f, -1.2f, 75f, 23f);
+        public static Rect EdificioViejo = Rect.MinMaxRect(77f, 4f, 89f, 18f);
+        public static Rect Paseo = Rect.MinMaxRect(-4f, 18f, 60f, 23f);
+        public static Rect Cancha = Rect.MinMaxRect(6f, 27f, 46f, 49f);
+        public static Rect[] Tinglados = { Rect.MinMaxRect(2f, -12f, 18f, -7f), Rect.MinMaxRect(40f, -12f, 58f, -7f) };
         public static float AltoMuroLimite = 4f;
 
         // --- Sistema de alarma (sirenas físicas con audio 3D y pulsadores manuales) ---
@@ -150,6 +165,9 @@ namespace FICCT.EditorTools
         public static float AlturaAgente = 1.8f;
         public static float PendienteMaxima = 40f;
         public static float AlturaEscalonAgente = 0.4f;
+        // Losas del NavMesh en vóxeles (vóxel = radio/3 = 10 cm → 6.4 m). Con las de Unity (256 → 25.6 m) cada losa abarca
+        // los 5 pisos amoblados y cada recorte de un fuego la rehace entera: las personas de esa columna pierden su ruta.
+        public static int TamanoLosaNavMesh = 64;
 
         // --- Rutas ---
         public const string RutaEscena = "Assets/_Project/Scenes/FICCT.unity";
@@ -166,22 +184,32 @@ namespace FICCT.EditorTools
         static float Y(int piso) => ElevacionPB + piso * AltoPiso;
         static string NombrePiso(int p) => p == 0 ? "PB" : "P" + p;
 
-        static float TramoAX0 => T;                                // tramo de subida (desde el piso)
-        static float TramoAX1 => T + AnchoTramo;
+        static float TramoAX0 => XNucleo0 + T / 2f;                // tramo de subida (desde el piso)
+        static float TramoAX1 => TramoAX0 + AnchoTramo;
         static float TramoBX0 => TramoAX1 + SeparacionTramos;      // tramo de llegada (al piso superior)
         static float TramoBX1 => TramoBX0 + AnchoTramo;
         static float MuroEscX => TramoBX1 + T / 2f;                // eje del muro lateral de la escalera
         static float EscZIni => W - T - FondoDescanso - LargoTramo; // borde de los tramos en cada piso
         static float EscZDesc => W - T - FondoDescanso;            // comienzo del descanso intermedio
+        static float AscensoresX1 => AscensoresX0 + CantidadAscensores * AnchoAscensor;
+        static float PasilloZ0 => (W - AnchoPasillo) / 2f;         // muro del pasillo del lado derecho (aulas pares)
+        static float PasilloZ1 => (W + AnchoPasillo) / 2f;         // muro del pasillo del lado izquierdo (aulas impares)
+        static float ZEntrada => W / 2f;                           // eje de la entrada principal y del balcón
+        static float XBanos0 => L - T - LargoBanos;
+        static float LargoAula => (XBanos0 - XNucleo1 - LargoAulaPequena) / 3f; // 3 aulas normales + 1 pequeña por lado
+        static float ZEmergencia => (T + PB_AnchoGaleria) / 2f;   // abertura al fondo del pasillo pequeño
 
         // =====================================================================
         //  Materiales
         // =====================================================================
         static Dictionary<string, Material> _mats;
         static Material mMuro, mMuroGris, mPiso, mPuerta, mAscensor, mFachada, mCoral, mLadrillo, mPasto, mJardin,
-            mConcreto, mAsfalto, mMadera, mPlastico, mOscuro, mPizarra, mPantalla, mCortina, mVidrio, mRojo,
-            mSalida, mEscalera, mMetal, mAzulejo, mTronco, mFollaje, mLinea, mZonaEncuentro, mTela,
-            mSirena, mLenteSirena, mPalanca, mFluorescente, mLuminaria, mLuzEmergenciaCaja, mLuzEmergenciaLente;
+            mConcreto, mAsfalto, mMadera, mSillaAzul, mOscuro, mPizarra, mPantalla, mCortina, mVidrio, mRojo,
+            mSalida, mEscalera, mMetal, mAzulejo, mTronco, mFollaje, mLinea, mZonaEncuentro,
+            mSirena, mLenteSirena, mPalanca, mFluorescente, mLuminaria, mLuzEmergenciaCaja, mLuzEmergenciaLente,
+            mAluminio, mEsmerilado, mMesaBlanca, mBordeAzul, mSillaBlanca, mCorcho, mCartelAzul, mParedAzul, mParedRoja,
+            mMesaGris, mBannerAzul, mBannerVerde, mBannerRojo, mBannerTurquesa, mMural, mCircuitoVerde, mCircuitoAzul,
+            mTechoAzul, mAmarillo, mCesped, mBeige, mColumnaGris, mFarol, mMalla, mTablero;
 
         static Material Mat(string nombre, Color c, float metal = 0f, float suavidad = 0.3f, bool transparente = false, Color? emision = null)
         {
@@ -229,11 +257,11 @@ namespace FICCT.EditorTools
         {
             _mats = new Dictionary<string, Material>();
             AsegurarCarpeta(CarpetaMateriales);
-            mMuro = Mat("Muro_BlancoHueso", new Color(0.94f, 0.92f, 0.86f));
+            mMuro = Mat("Muro_BlancoHueso", new Color(0.95f, 0.95f, 0.92f));
             mMuroGris = Mat("Muro_GrisOscuro", new Color(0.30f, 0.31f, 0.33f));
-            mPiso = Mat("Piso_Ceramica", new Color(0.78f, 0.78f, 0.76f), 0f, 0.55f);
-            mPuerta = Mat("Puerta_Beige", new Color(0.88f, 0.80f, 0.64f));
-            mAscensor = Mat("Ascensor_Dorado", new Color(0.82f, 0.71f, 0.46f), 0.8f, 0.6f);
+            mPiso = Mat("Piso_Ceramica", new Color(0.80f, 0.80f, 0.79f), 0f, 0.55f);
+            mPuerta = Mat("Puerta_Madera", new Color(0.30f, 0.19f, 0.11f), 0f, 0.45f);
+            mAscensor = Mat("Ascensor_Crema", new Color(0.86f, 0.82f, 0.70f), 0.6f, 0.55f);
             mFachada = Mat("Fachada_Blanca", new Color(0.97f, 0.97f, 0.96f));
             mCoral = Mat("Fachada_Coral", new Color(0.91f, 0.40f, 0.33f));
             mLadrillo = Mat("Patio_Ladrillo", new Color(0.63f, 0.26f, 0.18f));
@@ -242,11 +270,11 @@ namespace FICCT.EditorTools
             mConcreto = Mat("Concreto", new Color(0.62f, 0.62f, 0.60f));
             mAsfalto = Mat("Asfalto", new Color(0.18f, 0.18f, 0.19f));
             mMadera = Mat("Mueble_Madera", new Color(0.62f, 0.45f, 0.28f));
-            mPlastico = Mat("Mueble_Plastico", new Color(0.20f, 0.25f, 0.35f));
+            mSillaAzul = Mat("Silla_Azul", new Color(0.12f, 0.27f, 0.62f), 0f, 0.4f);
             mOscuro = Mat("Equipo_Negro", new Color(0.08f, 0.08f, 0.09f), 0.2f, 0.6f);
             mPizarra = Mat("Pizarra_Acrilica", new Color(0.98f, 0.98f, 0.98f), 0f, 0.85f);
             mPantalla = Mat("Pantalla_Proyector", new Color(0.92f, 0.93f, 0.95f));
-            mCortina = Mat("Cortina_Azul", new Color(0.20f, 0.35f, 0.75f));
+            mCortina = Mat("Cortina_Azul", new Color(0.08f, 0.12f, 0.30f));
             mVidrio = Mat("Vidrio", new Color(0.60f, 0.80f, 0.90f, 0.30f), 0f, 0.95f, true);
             mRojo = Mat("Senal_Roja", new Color(0.85f, 0.08f, 0.08f), 0f, 0.3f, false, new Color(0.6f, 0.02f, 0.02f));
             mSalida = Mat("Senal_Salida_Verde", new Color(0.05f, 0.65f, 0.25f), 0f, 0.3f, false, new Color(0.02f, 0.8f, 0.25f));
@@ -257,7 +285,6 @@ namespace FICCT.EditorTools
             mFollaje = Mat("Arbol_Follaje", new Color(0.18f, 0.42f, 0.16f));
             mLinea = Mat("Linea_Blanca", Color.white);
             mZonaEncuentro = Mat("Zona_PuntoEncuentro", new Color(0.15f, 0.70f, 0.30f), 0f, 0.2f, false, new Color(0.02f, 0.15f, 0.04f));
-            mTela = Mat("Butaca_Tela", new Color(0.55f, 0.12f, 0.14f));
             mSirena = Mat("Sirena_Caja", new Color(0.78f, 0.06f, 0.05f), 0.1f, 0.5f);
             mLenteSirena = Mat("Sirena_Lente", new Color(0.95f, 0.85f, 0.85f), 0f, 0.9f, false, Color.black); // emisión la anima el runtime
             mPalanca = Mat("Pulsador_Palanca", new Color(0.95f, 0.95f, 0.92f));
@@ -265,6 +292,31 @@ namespace FICCT.EditorTools
             mLuminaria = Mat("Luminaria_Carcasa", new Color(0.86f, 0.87f, 0.88f), 0.3f, 0.5f);
             mLuzEmergenciaCaja = Mat("LuzEmergencia_Caja", new Color(0.93f, 0.93f, 0.90f));
             mLuzEmergenciaLente = Mat("LuzEmergencia_Lente", new Color(0.95f, 0.92f, 0.80f), 0f, 0.9f, false, Color.black); // la emisión la pone el runtime
+            mAluminio = Mat("Aluminio", new Color(0.78f, 0.79f, 0.80f), 0.8f, 0.55f);
+            mEsmerilado = Mat("Vidrio_Esmerilado", new Color(0.86f, 0.91f, 0.90f, 0.78f), 0f, 0.35f, true);
+            mMesaBlanca = Mat("Mesa_Blanca", new Color(0.93f, 0.93f, 0.91f), 0f, 0.45f);
+            mBordeAzul = Mat("Borde_Azul", new Color(0.13f, 0.30f, 0.70f));
+            mSillaBlanca = Mat("Silla_Blanca", new Color(0.92f, 0.92f, 0.90f), 0f, 0.5f);
+            mCorcho = Mat("Corcho", new Color(0.72f, 0.55f, 0.35f));
+            mCartelAzul = Mat("Cartel_Azul", new Color(0.08f, 0.28f, 0.66f));
+            mParedAzul = Mat("Pared_Azul", new Color(0.05f, 0.25f, 0.78f));
+            mParedRoja = Mat("Pared_Roja", new Color(0.76f, 0.12f, 0.12f));
+            mMesaGris = Mat("Mesa_Gris", new Color(0.50f, 0.51f, 0.53f));
+            mBannerAzul = Mat("Banner_Azul", new Color(0.10f, 0.28f, 0.75f));
+            mBannerVerde = Mat("Banner_Verde", new Color(0.10f, 0.55f, 0.25f));
+            mBannerRojo = Mat("Banner_Rojo", new Color(0.75f, 0.10f, 0.12f));
+            mBannerTurquesa = Mat("Banner_Turquesa", new Color(0.08f, 0.66f, 0.66f));
+            mMural = Mat("Mural_Oscuro", new Color(0.08f, 0.09f, 0.12f));
+            mCircuitoVerde = Mat("Circuito_Verde", new Color(0.10f, 0.80f, 0.35f), 0f, 0.3f, false, new Color(0.05f, 0.55f, 0.20f));
+            mCircuitoAzul = Mat("Circuito_Azul", new Color(0.10f, 0.45f, 0.95f), 0f, 0.3f, false, new Color(0.05f, 0.25f, 0.70f));
+            mTechoAzul = Mat("Techo_Azul", new Color(0.15f, 0.33f, 0.68f), 0.4f, 0.4f);
+            mAmarillo = Mat("Linea_Amarilla", new Color(0.95f, 0.78f, 0.10f));
+            mCesped = Mat("Cesped_Sintetico", new Color(0.18f, 0.52f, 0.24f));
+            mBeige = Mat("Edificio_Viejo", new Color(0.80f, 0.72f, 0.57f));
+            mColumnaGris = Mat("Columna_Gris", new Color(0.52f, 0.53f, 0.55f));
+            mFarol = Mat("Farol_Negro", new Color(0.06f, 0.06f, 0.07f), 0.5f, 0.5f);
+            mMalla = Mat("Malla_Cancha", new Color(0.20f, 0.26f, 0.22f, 0.35f), 0.3f, 0.3f, true);
+            mTablero = Mat("Tablero_Gris", new Color(0.60f, 0.62f, 0.63f), 0.5f, 0.45f);
             CrearMaterialesSenales();
             CrearMaterialTexto();
         }
@@ -375,8 +427,8 @@ namespace FICCT.EditorTools
         {
             var cam = escena.GetRootGameObjects().Select(g => g.GetComponent<Camera>()).FirstOrDefault(c => c != null);
             if (cam == null) return;
-            cam.transform.position = new Vector3(-22f, 24f, -32f);
-            cam.transform.LookAt(new Vector3(28f, 6f, 7f));
+            cam.transform.position = new Vector3(-24f, 22f, -26f);
+            cam.transform.LookAt(new Vector3(26f, 6f, 9f));
             cam.farClipPlane = 400f;
         }
 
@@ -406,6 +458,8 @@ namespace FICCT.EditorTools
             surf.collectObjects = CollectObjects.Children;
             surf.useGeometry = NavMeshCollectGeometry.PhysicsColliders; // rampas invisibles cuentan, escalones visuales no
             surf.layerMask = ~0;
+            surf.overrideTileSize = true;
+            surf.tileSize = TamanoLosaNavMesh;
 
             if (surf.navMeshData != null)
             {
@@ -709,6 +763,10 @@ namespace FICCT.EditorTools
             new GeneradorSenales.Variante("Emergencia_Abajo", GeneradorSenales.Flecha.Abajo, ("SALIDA DE", 1f), ("EMERGENCIA", 1f)),
             new GeneradorSenales.Variante("Emergencia_Arriba", GeneradorSenales.Flecha.Arriba, ("SALIDA DE", 1f), ("EMERGENCIA", 1f)),
             new GeneradorSenales.Variante("Escalera_Izquierda", GeneradorSenales.Flecha.Izquierda, ("SALIDA", 1f), ("ESCALERA", 0.62f)),
+            new GeneradorSenales.Variante("Salida_Izquierda", GeneradorSenales.Flecha.Izquierda, ("SALIDA", 1f)),
+            new GeneradorSenales.Variante("Salida_Derecha", GeneradorSenales.Flecha.Derecha, ("SALIDA", 1f)),
+            new GeneradorSenales.Variante("Emergencia_Izquierda", GeneradorSenales.Flecha.Izquierda, ("SALIDA DE", 1f), ("EMERGENCIA", 1f)),
+            new GeneradorSenales.Variante("Emergencia_Derecha", GeneradorSenales.Flecha.Derecha, ("SALIDA DE", 1f), ("EMERGENCIA", 1f)),
         };
         static Dictionary<string, Material> _matSenal;
 
@@ -758,11 +816,12 @@ namespace FICCT.EditorTools
         static readonly List<Sala> _salas = new List<Sala>();
 
         static bool EsInterior(Sala s) =>
-            System.Text.RegularExpressions.Regex.IsMatch(s.Nombre, @"^(PB|P\d+)_") && !s.Nombre.Contains("Balcon") && !s.Nombre.Contains("Zona_Asientos");
+            System.Text.RegularExpressions.Regex.IsMatch(s.Nombre, @"^(PB|P\d+)_") && !s.Nombre.Contains("Balcon");
 
         /// <summary>Sobre el hueco de la escalera o los ascensores no se cuelgan luminarias.</summary>
         static bool EnNucleo(float x, float z) =>
-            (x < MuroEscX + 0.6f && z > EscZIni - 0.6f) || (x < T + CantidadAscensores * AnchoAscensor + 0.4f && z < T + FondoAscensor + 0.4f);
+            (x > XNucleo0 - 0.1f && x < MuroEscX + 0.6f && z > EscZIni - 0.6f) ||
+            (x > AscensoresX0 - 0.4f && x < AscensoresX1 + 0.4f && z < T + FondoAscensor + 0.4f);
 
         static void ConstruirIluminacion(Transform raiz)
         {
@@ -802,7 +861,7 @@ namespace FICCT.EditorTools
                 }
 
                 // Luces de emergencia: pasillos, halls y vestíbulos (cada ~12 m)
-                bool circulacion = s.Nombre.Contains("Pasillo") || s.Nombre.Contains("Hall") || s.Nombre.Contains("Vestibulo");
+                bool circulacion = s.Nombre.Contains("Pasillo") || s.Nombre.Contains("Hall") || s.Nombre.Contains("Galeria");
                 if (circulacion)
                 {
                     int ne = Mathf.Max(1, Mathf.CeilToInt(largo / SeparacionLucesEmergencia));
@@ -832,10 +891,10 @@ namespace FICCT.EditorTools
             var pb = raiz.Find("PB") ?? raiz;
             var sal = Grupo("Luces_Emergencia_Salidas", pb);
             float yPB = Y(0) + AltoMuro;
-            float xEmerg = PB_FinTiendaX + PB_AnchoPasilloPequeno / 2f;
-            LuzEmergencia(sal, "LuzEmergencia_Salida_Principal", V(PuertaPrincipalX, yPB, 1.0f), ColorEmergenciaNaranja, 7f);
-            LuzEmergencia(sal, "LuzEmergencia_Salida_Emergencia", V(xEmerg, yPB, W - T - 1.0f), ColorEmergenciaNaranja, 7f);
-            emergencia += 2;
+            LuzEmergencia(sal, "LuzEmergencia_Salida_Principal", V(T + 1.0f, yPB, ZEntrada), ColorEmergenciaNaranja, 7f);
+            LuzEmergencia(sal, "LuzEmergencia_Salida_Emergencia", V(L - T - 1.0f, yPB, ZEmergencia), ColorEmergenciaNaranja, 7f);
+            LuzEmergencia(sal, "LuzEmergencia_Salida_Lateral", V((XNucleo1 + PB_FinTiendaX) / 2f, yPB, 1.2f), ColorEmergenciaNaranja, 7f);
+            emergencia += 3;
             Debug.Log($"[FICCT] Iluminación: {luminarias} luminarias (emisivas), {focos} focos de techo y {emergencia} luces de emergencia en tiempo real.");
         }
 
@@ -988,7 +1047,7 @@ namespace FICCT.EditorTools
         /// <summary>Hoja de puerta con pivote en la bisagra, abierta 90° hacia 'haciaDentro'. 'dirCerrada' es hacia dónde
         /// se extiende la hoja cerrada desde la bisagra (a lo largo del vano); por defecto +X o +Z según el muro.</summary>
         static void HojaPuerta(Transform padre, string nombre, Vector3 bisagra, Vector3 haciaDentro, float ancho, Material m,
-            Vector3? dirCerrada = null)
+            Vector3? dirCerrada = null, bool ventanita = false)
         {
             var piv = new GameObject(nombre);
             piv.transform.SetParent(padre, false);
@@ -1001,6 +1060,13 @@ namespace FICCT.EditorTools
             var hoja = Caja("Hoja", piv.transform, bisagra, V(ancho - 0.04f, AltoPuerta - 0.02f, 0.05f), m);
             hoja.transform.localPosition = V(ancho / 2f, AltoPuerta / 2f, 0f);
             hoja.transform.localRotation = Quaternion.identity;
+            if (ventanita) // ventanita vertical de vidrio (puertas de aula)
+            {
+                var v = Caja("Ventanita", piv.transform, bisagra, V(0.12f, 0.6f, 0.056f), mVidrio, false);
+                v.transform.localRotation = Quaternion.identity;
+                v.transform.localPosition = V(ancho * 0.55f, AltoPuerta * 0.66f, 0f);
+                v.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
+            }
             IgnorarEnNavMesh(piv); // abierta no debe recortar el NavMesh
         }
 
@@ -1052,26 +1118,6 @@ namespace FICCT.EditorTools
         static GameObject Mueble(Sala s, string n, float x, float z, float y0, float sx, float sy, float sz, Material m, bool colisor = true)
             => Caja(n, s.Muebles, V(x, s.Y + y0 + sy / 2f, z), V(sx, sy, sz), m, colisor);
 
-        /// <summary>Puerta en un muro paralelo a X (en Z = zMuro). sentidoZ = +1 si la sala está en +Z.</summary>
-        static Hueco PuertaEnMuroX(Sala s, float xc, float zMuro, float ancho, int sentidoZ, string etiqueta, Material hoja = null)
-        {
-            HojaPuerta(s.T, "Puerta_" + s.Nombre, V(xc - ancho / 2f, s.Y, zMuro), V(0, 0, sentidoZ), ancho, hoja ?? mPuerta);
-            if (etiqueta != null)
-                Letrero(s.T, "Cartel_" + s.Nombre, etiqueta, V(xc + ancho / 2f + 0.45f, s.Y + 1.7f, zMuro - sentidoZ * (T / 2f + 0.015f)),
-                    V(0, 0, -sentidoZ), mFachada, Color.black);
-            return HPuerta(xc, ancho);
-        }
-
-        /// <summary>Puerta en un muro paralelo a Z (en X = xMuro). sentidoX = +1 si la sala está en +X.</summary>
-        static Hueco PuertaEnMuroZ(Sala s, float zc, float xMuro, float ancho, int sentidoX, string etiqueta, Material hoja = null)
-        {
-            HojaPuerta(s.T, "Puerta_" + s.Nombre, V(xMuro, s.Y, zc - ancho / 2f), V(sentidoX, 0, 0), ancho, hoja ?? mPuerta);
-            if (etiqueta != null)
-                Letrero(s.T, "Cartel_" + s.Nombre, etiqueta, V(xMuro - sentidoX * (T / 2f + 0.015f), s.Y + 1.7f, zc + ancho / 2f + 0.45f),
-                    V(-sentidoX, 0, 0), mFachada, Color.black);
-            return HPuerta(zc, ancho);
-        }
-
         // =====================================================================
         //  Núcleo: escalera en U con rampas + huecos de ascensor
         // =====================================================================
@@ -1120,7 +1166,7 @@ namespace FICCT.EditorTools
             float y0 = ElevacionPB, y1 = Y(PisosSuperiores + 1) - EspesorLosa;
             for (int i = 0; i < CantidadAscensores; i++)
             {
-                float x0 = T + i * AnchoAscensor;
+                float x0 = AscensoresX0 + i * AnchoAscensor;
                 Caja("Hueco_Ascensor_" + (char)('A' + i), g, V(x0 + AnchoAscensor / 2f, (y0 + y1) / 2f, T + FondoAscensor / 2f),
                     V(AnchoAscensor - 0.02f, y1 - y0, FondoAscensor), mMuroGris);
             }
@@ -1135,19 +1181,29 @@ namespace FICCT.EditorTools
             {
                 char letra = (char)('A' + i);
                 var a = Grupo("Ascensor_" + letra, g);
-                float cx = T + i * AnchoAscensor + AnchoAscensor / 2f;
+                float cx = AscensoresX0 + i * AnchoAscensor + AnchoAscensor / 2f;
                 a.position = V(cx, y, zf);
-                Caja("Puerta_Izq", a, V(cx - 0.26f, y + 1.05f, zf), V(0.5f, 2.1f, 0.04f), mAscensor, false);
-                Caja("Puerta_Der", a, V(cx + 0.26f, y + 1.05f, zf), V(0.5f, 2.1f, 0.04f), mAscensor, false);
-                Letrero(a, "Cartel_FueraDeServicio", "FUERA DE SERVICIO", V(cx, y + 2.4f, zf + 0.02f), Vector3.forward, mRojo, Color.white, 1.2f, 0.25f);
+                // Las hojas se llaman "Hoja_*": no son puertas interactivas (PuertasEdificio busca "Puerta_*" con hijo "Hoja").
+                Caja("Hoja_Ascensor_Izq", a, V(cx - 0.26f, y + 1.05f, zf), V(0.5f, 2.1f, 0.04f), mAscensor, false);
+                Caja("Hoja_Ascensor_Der", a, V(cx + 0.26f, y + 1.05f, zf), V(0.5f, 2.1f, 0.04f), mAscensor, false);
+                Caja("Marco", a, V(cx, y + 2.17f, zf - 0.005f), V(1.2f, 0.1f, 0.05f), mMetal, false);
+                Letrero(a, "Cartel_FueraDeServicio", "FUERA DE SERVICIO", V(cx, y + 2.45f, zf + 0.02f), Vector3.forward, mRojo, Color.white, 1.2f, 0.25f);
+                // Botonera junto a la puerta
+                Caja("Botonera", a, V(cx + 0.75f, y + 1.2f, zf), V(0.1f, 0.25f, 0.03f), mMetal, false);
             }
+            if (p == 0)
+                Letrero(g, "Cartel_CuidemosElAscensor", "CUIDEMOS EL ASCENSOR", V(AscensoresX0 + 0.25f, y + 1.55f, zf + 0.02f),
+                    Vector3.forward, mCartelAzul, Color.white, 0.32f, 0.16f);
         }
 
         static void MurosEscalera(Transform est, int p)
         {
             float y = Y(p);
-            MuroZ(est, "Muro_Escalera_Lateral", EscZIni, W, MuroEscX, y, AltoMuro, mMuroGris);
+            MuroZ(est, "Muro_Escalera_Lateral", EscZIni, W - T, MuroEscX, y, AltoMuro, mMuro);
             MuroZ(est, "Muro_Escalera_Divisor", EscZIni, EscZDesc, (TramoAX1 + TramoBX0) / 2f, y, AltoMuro, mMuroGris);
+            // Pasamanos de madera en los muros de la escalera
+            var pas = Caja("Pasamanos", est, V(TramoAX0 + 0.05f, y + AltoPiso / 4f + 0.9f, (EscZIni + EscZDesc) / 2f), V(0.06f, 0.06f, LargoTramo), mMadera, false);
+            pas.transform.rotation = Quaternion.Euler(-Mathf.Atan2(AltoPiso / 2f, LargoTramo) * Mathf.Rad2Deg, 0f, 0f);
             if (p == PisosSuperiores) // último piso: no hay tramo de subida → baranda sobre el vacío
                 Caja("Baranda_Escalera", est, V((TramoAX0 + TramoAX1) / 2f, y + 0.55f, EscZIni), V(AnchoTramo, 1.1f, 0.08f), mMetal);
         }
@@ -1167,793 +1223,6 @@ namespace FICCT.EditorTools
             Losa(est, "Losa", 0, hz1, L, W, y);
             Losa(est, "Losa", 0, hz0, hx0, hz1, y);
             Losa(est, "Losa", hx1, hz0, L, hz1, y);
-        }
-
-        static Sala HallEscalera(Transform piso, int p, float xFin, float zFin)
-        {
-            var s = NuevaSala(piso, NombrePiso(p) + "_Hall_Escalera", T, T, xFin, zFin, Y(p));
-            Destino(s, (TramoBX0 + TramoBX1) / 2f, EscZIni - 0.9f);        // llegada de la escalera
-            Destino(s, T + AnchoAscensor, T + FondoAscensor + 1.0f);       // frente a los ascensores
-            Destino(s, (MuroEscX + LargoNucleo) / 2f, 5.5f);
-            Destino(s, (MuroEscX + LargoNucleo) / 2f, Mathf.Min(zFin - 1.2f, 11.5f));
-            if (p > 0) // en PB ese muro da a la Sala de Docentes; el PB tiene sus propias señales
-                SenalSalida(s.T, "Senal_Salida_" + NombrePiso(p), "Escalera_Izquierda",
-                    V(MuroEscX + T / 2f, Y(p) + 2.45f, EscZIni + 1.2f), Vector3.right);
-            return s;
-        }
-
-        // =====================================================================
-        //  Planta baja
-        // =====================================================================
-        static void ConstruirPlantaBaja(Transform raiz)
-        {
-            const int p = 0;
-            float y = Y(p);
-            var piso = Grupo("PB", raiz);
-            var est = Grupo("PB_Estructura", piso);
-            LosaPiso(est, p);
-            MurosEscalera(est, p);
-            PuertasAscensor(piso, p);
-
-            float xDoc0 = MuroEscX + T / 2f;
-            float xPP0 = PB_FinTiendaX, xPP1 = PB_FinTiendaX + PB_AnchoPasilloPequeno;
-            float xEmerg = (xPP0 + xPP1) / 2f;
-
-            // --- Hall de entrada y núcleo ---
-            var hall = NuevaSala(piso, "PB_Hall_Entrada", LargoNucleo, T, PB_FinHallX, PB_FondoHallZ, y);
-            Destino(hall, PuertaPrincipalX, 1.6f);
-            Destino(hall, PuertaPrincipalX, 5.0f);
-            Destino(hall, LargoNucleo + 2.0f, 4.0f);
-            Destino(hall, PB_FinHallX - 1.5f, 1.5f);
-            HallEscalera(piso, p, LargoNucleo, PB_FondoHallZ);
-
-            var asientos = NuevaSala(piso, "PB_Zona_Asientos", PB_AsientosX0, T, PB_FinHallX, PB_FondoHallZ, y);
-            for (int i = 0; i < 3; i++)
-            {
-                float z = 2.2f + i * 2.4f;
-                Mueble(asientos, "Banco", asientos.CX, z, 0, asientos.Ancho - 1.4f, 0.45f, 0.5f, mMadera);
-                Destino(asientos, asientos.CX, z + 1.2f);
-            }
-
-            // --- Sala de Docentes (a la izquierda de la escalera) ---
-            var doc = NuevaSala(piso, "PB_Sala_Docentes", xDoc0, PB_FondoHallZ, LargoNucleo, W, y);
-            var hDoc = PuertaEnMuroX(doc, (xDoc0 + LargoNucleo) / 2f, PB_FondoHallZ, AnchoPuerta, +1, "DOCENTES");
-            AmueblarDocentes(doc);
-
-            // --- Centro Interno de Sistemas (al fondo del hall) ---
-            var sis = NuevaSala(piso, "PB_Centro_Sistemas", LargoNucleo, PB_FondoHallZ, PB_FinHallX, W, y);
-            var hSis = PuertaEnMuroX(sis, PuertaPrincipalX, PB_FondoHallZ, AnchoPuerta, +1, "C. SISTEMAS");
-            AmueblarCentroComputo(sis, false);
-
-            // --- Pasillo largo ---
-            var pas = NuevaSala(piso, "PB_Pasillo", PB_FinHallX, T, PB_FinTiendaX, AnchoPasillo, y);
-            for (float x = PB_FinHallX + 2f; x < PB_FinTiendaX; x += 6f) Destino(pas, x, AnchoPasillo / 2f);
-
-            // --- Biblioteca (la sala más grande) ---
-            var bib = NuevaSala(piso, "PB_Biblioteca", PB_FinHallX, AnchoPasillo, PB_FinBibliotecaX, W, y);
-            var hBib = PuertaEnMuroX(bib, PuertaBibliotecaX, AnchoPasillo, AnchoPuertaDoble, +1, "BIBLIOTECA");
-            AmueblarBiblioteca(bib);
-
-            // --- Centro Interno de Redes ---
-            var red = NuevaSala(piso, "PB_Centro_Redes", PB_FinBibliotecaX, AnchoPasillo, PB_FinRedesX, W, y);
-            var hRed = PuertaEnMuroX(red, PB_FinBibliotecaX + 1.2f, AnchoPasillo, AnchoPuerta, +1, "C. REDES");
-            AmueblarCentroComputo(red, true);
-
-            // --- Tienda ---
-            var tie = NuevaSala(piso, "PB_Tienda", PB_FinRedesX, AnchoPasillo, PB_FinTiendaX, W, y);
-            var hTie = PuertaEnMuroX(tie, PB_FinRedesX + 1.6f, AnchoPasillo, AnchoPuertaDoble, +1, "TIENDA");
-            AmueblarTienda(tie);
-
-            // --- Pasillo pequeño → salida de emergencia ---
-            var pp = NuevaSala(piso, "PB_Pasillo_Informatica", xPP0, T, xPP1, W - T, y);
-            Destino(pp, xEmerg, 1.5f);
-            Destino(pp, xEmerg, W / 2f);
-            Destino(pp, xEmerg, W - 1.3f);
-
-            var inf = NuevaSala(piso, "PB_Centro_Informatica", xPP1, T, L - T, W - T, y);
-            var hInf = PuertaEnMuroZ(inf, W / 2f, xPP1, AnchoPuerta, +1, "C. INFORMATICA");
-            AmueblarCentroComputo(inf, false);
-
-            // --- Muros interiores ---
-            MuroX(est, "Muro_Docentes", xDoc0, LargoNucleo, PB_FondoHallZ, y, AltoMuro, mMuro, new List<Hueco> { hDoc });
-            MuroZ(est, "Muro_Docentes_Sistemas", PB_FondoHallZ, W, LargoNucleo, y, AltoMuro, mMuro);
-            MuroX(est, "Muro_Sistemas", LargoNucleo, PB_FinHallX, PB_FondoHallZ, y, AltoMuro, mMuro, new List<Hueco> { hSis });
-            MuroZ(est, "Muro_Hall_Biblioteca", AnchoPasillo, W, PB_FinHallX, y, AltoMuro, mMuro);
-            MuroX(est, "Muro_Pasillo", PB_FinHallX, PB_FinTiendaX, AnchoPasillo, y, AltoMuro, mMuro, new List<Hueco> { hBib, hRed, hTie });
-            MuroZ(est, "Muro_Biblioteca_Redes", AnchoPasillo, W, PB_FinBibliotecaX, y, AltoMuro, mMuro);
-            MuroZ(est, "Muro_Redes_Tienda", AnchoPasillo, W, PB_FinRedesX, y, AltoMuro, mMuro);
-            MuroZ(est, "Muro_Tienda_PasilloPequeno", AnchoPasillo, W, PB_FinTiendaX, y, AltoMuro, mMuro);
-            MuroZ(est, "Muro_Informatica", 0, W, xPP1, y, AltoMuro, mMuro, new List<Hueco> { hInf });
-
-            // --- Fachadas ---
-            var hPrincipal = HPuerta(PuertaPrincipalX, AnchoPuertaPrincipal);
-            var hEmergencia = HPuerta(xEmerg, AnchoPuertaEmergencia);
-            var frente = new List<Hueco> { hPrincipal };
-            frente.AddRange(Ventanas(new List<float> { T + CantidadAscensores * AnchoAscensor, PB_FinHallX, PB_FinTiendaX, xPP1, L },
-                AlfeizarVentanaFrente, AltoVentanaFrente, frente));
-            var fondo = new List<Hueco> { hEmergencia };
-            fondo.AddRange(Ventanas(new List<float> { MuroEscX, LargoNucleo, PB_FinHallX, PB_FinBibliotecaX, PB_FinRedesX, PB_FinTiendaX, xPP1, L },
-                AlfeizarVentanaFondo, AltoVentanaFondo, fondo));
-            MurosExteriores(est, p, frente, fondo);
-
-            // Puertas de las salidas (abiertas hacia afuera)
-            var salidas = Grupo("PB_Puertas_Salida", piso);
-            float mitad = AnchoPuertaPrincipal / 2f;
-            HojaPuerta(salidas, "Puerta_Principal_Izq", V(PuertaPrincipalX - mitad, y, T / 2f), V(0, 0, -1), mitad, mVidrio);
-            HojaPuerta(salidas, "Puerta_Principal_Der", V(PuertaPrincipalX + mitad, y, T / 2f), V(0, 0, -1), mitad, mVidrio, Vector3.left);
-            HojaPuerta(salidas, "Puerta_Emergencia", V(xEmerg - AnchoPuertaEmergencia / 2f, y, W - T / 2f), V(0, 0, 1), AnchoPuertaEmergencia, mRojo);
-
-            // Señales de salida: puerta principal, salida de emergencia, hall y pasillo
-            var sen = Grupo("PB_Senales_Salida", piso);
-            SenalSalida(sen, "Senal_Salida_Principal", "Salida_Abajo", V(PuertaPrincipalX, y + AltoPuerta + 0.35f, T), Vector3.forward);
-            SenalSalida(sen, "Senal_Salida_Emergencia", "Emergencia_Abajo", V(xEmerg, y + AltoPuerta + 0.35f, W - T), Vector3.back);
-            SenalSalida(sen, "Senal_Salida_Hall", "Salida_Arriba", V(PuertaPrincipalX, y + 2.75f, 4.5f), Vector3.forward, colgada: true);
-            SenalSalida(sen, "Senal_Salida_Hall_Pasillo", "Salida_Arriba", V(PB_FinHallX - 1.0f, y + 2.75f, AnchoPasillo / 2f), Vector3.right, colgada: true);
-            SenalSalida(sen, "Senal_Salida_Pasillo_Emergencia", "Emergencia_Arriba", V(PB_FinTiendaX - 4f, y + 2.75f, AnchoPasillo / 2f), Vector3.left, colgada: true);
-
-            // Alarma PB: escalera (muro de Docentes, cara al hall), pasillo largo, hall de entrada, biblioteca
-            var al = Grupo("PB_Alarma", piso);
-            NoCaminable(al.gameObject);
-            float zHall = PB_FondoHallZ - T / 2f;
-            Sirena(al, "Sirena_PB_Escalera", V(MuroEscX + 0.9f, y + AlturaSirena, zHall), Vector3.back, VolumenSirena);
-            Sirena(al, "Sirena_PB_Pasillo", V(XLibre(new List<Hueco> { hBib, hRed, hTie }, (PB_FinHallX + PB_FinTiendaX) / 2f), y + AlturaSirena, AnchoPasillo - T / 2f), Vector3.back, VolumenSirena);
-            Sirena(al, "Sirena_PB_Hall", V(XLibre(new List<Hueco> { hSis }, PuertaPrincipalX + 3f), y + AlturaSirena, zHall), Vector3.back, VolumenSirena);
-            Sirena(al, "Sirena_PB_Biblioteca", V(PB_FinHallX + T / 2f, y + AlturaSirena, (AnchoPasillo + W) / 2f), Vector3.right, VolumenSirena);
-            Pulsador(al, "Pulsador_PB", V(MuroEscX + 1.7f, y + AlturaPulsador, zHall), Vector3.back);
-            Extintor(al, "Extintor_PB", V(MuroEscX + 0.75f, y, zHall), Vector3.back);
-        }
-
-        // =====================================================================
-        //  Pisos 1..4
-        // =====================================================================
-        static void ConstruirPisoSuperior(Transform raiz, int p)
-        {
-            float y = Y(p);
-            string np = NombrePiso(p);
-            var piso = Grupo(np, raiz);
-            var est = Grupo(np + "_Estructura", piso);
-            LosaPiso(est, p);
-            MurosEscalera(est, p);
-            PuertasAscensor(piso, p);
-            HallEscalera(piso, p, LargoNucleo, W - T);
-
-            var puertasPasillo = new List<Hueco>();
-            var particiones = new List<float> { LargoNucleo };
-            float largoIni = p < LargoZonaInicial.Length ? LargoZonaInicial[p] : 8f;
-            float xIni = LargoNucleo + largoIni;
-
-            // --- Zona inicial (al subir la escalera) ---
-            if (p == PisoAuditorio)
-            {
-                var au = NuevaSala(piso, np + "_Auditorio", LargoNucleo, AnchoPasillo, xIni, W, y);
-                puertasPasillo.Add(PuertaEnMuroX(au, LargoNucleo + 1.0f, AnchoPasillo, AnchoPuertaDoble * 0.8f, +1, "AUDITORIO"));
-                puertasPasillo.Add(PuertaEnMuroX(au, xIni - 1.6f, AnchoPasillo, AnchoPuertaDoble * 0.8f, +1, null));
-                AmueblarAuditorio(au);
-            }
-            else if (p == PisoBalcon)
-            {
-                var cpd = NuevaSala(piso, np + "_Oficina_CPD", LargoNucleo, AnchoPasillo, xIni, W, y);
-                puertasPasillo.Add(PuertaEnMuroX(cpd, LargoNucleo + 1.0f, AnchoPasillo, AnchoPuerta, +1, "CPD"));
-                AmueblarCPD(cpd);
-            }
-            else
-            {
-                float xm = (LargoNucleo + xIni) / 2f;
-                var dec = NuevaSala(piso, np + "_Decanato", LargoNucleo, AnchoPasillo, xm, W, y);
-                puertasPasillo.Add(PuertaEnMuroX(dec, LargoNucleo + 1.0f, AnchoPasillo, AnchoPuerta, +1, "DECANATO"));
-                AmueblarOficina(dec);
-                var dir = NuevaSala(piso, np + "_Direccion_Carrera", xm, AnchoPasillo, xIni, W, y);
-                puertasPasillo.Add(PuertaEnMuroX(dir, xm + 1.0f, AnchoPasillo, AnchoPuerta, +1, "DIRECCION"));
-                AmueblarOficina(dir);
-                particiones.Add(xm);
-            }
-            particiones.Add(xIni);
-
-            // --- Aulas / laboratorios: número = piso*10 + n ---
-            bool labs = p == PisoLaboratorios;
-            float largoAula = (FinAulasX - xIni) / AulasPorPiso;
-            for (int n = 1; n <= AulasPorPiso; n++)
-            {
-                int num = p * 10 + n;
-                float x0 = xIni + (n - 1) * largoAula, x1 = x0 + largoAula;
-                var a = NuevaSala(piso, labs ? $"{np}_Lab_{num}" : $"{np}_Aula_{num}", x0, AnchoPasillo, x1, W, y);
-                puertasPasillo.Add(PuertaEnMuroX(a, x0 + 1.0f, AnchoPasillo, AnchoPuerta, +1, (labs ? "LAB " : "AULA ") + num));
-                AmueblarAula(a, labs);
-                particiones.Add(x1);
-            }
-
-            // --- Pasillo y vestíbulo de baños ---
-            var pas = NuevaSala(piso, np + "_Pasillo", LargoNucleo, T, FinAulasX, AnchoPasillo, y);
-            for (float x = LargoNucleo + 2f; x < FinAulasX; x += 6f) Destino(pas, x, AnchoPasillo / 2f);
-            var ves = NuevaSala(piso, np + "_Vestibulo_Banos", FinAulasX, T, InicioBanosX, FondoVestibulo, y);
-            Destino(ves, ves.CX, 1.6f);
-            Destino(ves, ves.CX, FondoVestibulo - 2f);
-
-            // --- Fondo izquierda: espacio de estudio o aulas pequeñas ---
-            var huecosFondoIzq = new List<Hueco>();
-            bool estudio = PisosConEspacioEstudio.Contains(p);
-            float xMedFin = (FinAulasX + InicioBanosX) / 2f;
-            if (estudio)
-            {
-                var es = NuevaSala(piso, np + "_Espacio_Estudio", FinAulasX, FondoVestibulo, InicioBanosX, W, y);
-                AmueblarEstudio(es);
-            }
-            else
-            {
-                var pa = NuevaSala(piso, np + "_Aula_Pequena_A", FinAulasX, FondoVestibulo, xMedFin, W, y);
-                huecosFondoIzq.Add(PuertaEnMuroX(pa, FinAulasX + 0.9f, FondoVestibulo, AnchoPuerta, +1, "AULA " + np + "-A"));
-                AmueblarAulaPequena(pa);
-                var pb = NuevaSala(piso, np + "_Aula_Pequena_B", xMedFin, FondoVestibulo, InicioBanosX, W, y);
-                huecosFondoIzq.Add(PuertaEnMuroX(pb, xMedFin + 0.9f, FondoVestibulo, AnchoPuerta, +1, "AULA " + np + "-B"));
-                AmueblarAulaPequena(pb);
-            }
-
-            // --- Baños al final: Hombres a la izquierda (+Z), Mujeres a la derecha (-Z) ---
-            var bm = NuevaSala(piso, np + "_Bano_Mujeres", InicioBanosX, T, L - T, DivisionBanosZ, y);
-            var hBm = PuertaEnMuroZ(bm, DivisionBanosZ / 2f, InicioBanosX, AnchoPuerta, +1, "MUJERES");
-            AmueblarBano(bm, false);
-            var bh = NuevaSala(piso, np + "_Bano_Hombres", InicioBanosX, DivisionBanosZ, L - T, W - T, y);
-            var hBh = PuertaEnMuroZ(bh, (DivisionBanosZ + FondoVestibulo) / 2f, InicioBanosX, AnchoPuerta, +1, "HOMBRES");
-            AmueblarBano(bh, true);
-
-            // --- Muros interiores ---
-            MuroX(est, "Muro_Pasillo", LargoNucleo, FinAulasX, AnchoPasillo, y, AltoMuro, mMuro, puertasPasillo);
-            foreach (var x in particiones) MuroZ(est, "Muro_Particion_X" + x.ToString("0.#"), AnchoPasillo, W, x, y, AltoMuro, mMuro);
-            if (!estudio)
-            {
-                MuroX(est, "Muro_Aulas_Pequenas", FinAulasX, InicioBanosX, FondoVestibulo, y, AltoMuro, mMuro, huecosFondoIzq);
-                MuroZ(est, "Muro_Particion_Aulas_Pequenas", FondoVestibulo, W, xMedFin, y, AltoMuro, mMuro);
-            }
-            MuroZ(est, "Muro_Banos", 0, W, InicioBanosX, y, AltoMuro, mAzulejo, new List<Hueco> { hBm, hBh });
-            MuroX(est, "Muro_Division_Banos", InicioBanosX, L, DivisionBanosZ, y, AltoMuro, mAzulejo);
-
-            // --- Fachadas ---
-            var frente = new List<Hueco>();
-            if (p == PisoBalcon) frente.Add(ConstruirBalcon(piso, p));
-            var ventFrente = Ventanas(new List<float> { T + CantidadAscensores * AnchoAscensor, LargoNucleo, InicioBanosX, L },
-                AlfeizarVentanaFrente, AltoVentanaFrente, frente);
-            frente.AddRange(ventFrente);
-            var limFondo = new List<float> { MuroEscX };
-            limFondo.AddRange(particiones);
-            if (!estudio) limFondo.Add(xMedFin);
-            limFondo.Add(InicioBanosX);
-            limFondo.Add(L);
-            var fondo = Ventanas(limFondo.Distinct().OrderBy(v => v).ToList(), AlfeizarVentanaFondo, AltoVentanaFondo, new List<Hueco>());
-            MurosExteriores(est, p, frente, fondo);
-
-            // Cortinas azules en los laboratorios
-            if (labs)
-            {
-                var cort = Grupo(np + "_Cortinas", piso);
-                foreach (var v in fondo.Where(v => v.C > xIni && v.C < FinAulasX))
-                    Caja("Cortina", cort, V(v.C, y + v.Y0 + (v.Y1 - v.Y0) / 2f, W - T - 0.06f), V(v.Ancho + 0.2f, v.Y1 - v.Y0 + 0.2f, 0.03f), mCortina, false);
-            }
-
-            // Parasoles sobre las ventanas frontales
-            var par = Grupo(np + "_Parasoles", piso);
-            foreach (var v in ventFrente)
-                Caja("Parasol", par, V(v.C, y + v.Y1 + 0.12f, -ProfundidadParasol / 2f), V(v.Ancho + 0.3f, 0.06f, ProfundidadParasol), mFachada, false);
-
-            // Alarma: junto a la escalera, a mitad del pasillo y cerca de los baños (+ auditorio en P4)
-            var al = Grupo(np + "_Alarma", piso);
-            NoCaminable(al.gameObject);
-            float xEsc = MuroEscX + T / 2f;
-            Sirena(al, "Sirena_" + np + "_Escalera", V(xEsc, y + AlturaSirena, EscZIni + 2.6f), Vector3.right, VolumenSirena);
-            Sirena(al, "Sirena_" + np + "_Pasillo", V(XLibre(puertasPasillo, (LargoNucleo + FinAulasX) / 2f), y + AlturaSirena, AnchoPasillo - T / 2f), Vector3.back, VolumenSirena);
-            Sirena(al, "Sirena_" + np + "_Banos", V(InicioBanosX - T / 2f, y + AlturaSirena, (DivisionBanosZ / 2f + (DivisionBanosZ + FondoVestibulo) / 2f) / 2f), Vector3.left, VolumenSirena);
-            if (p == PisoAuditorio)
-                Sirena(al, "Sirena_" + np + "_Auditorio", V(LargoNucleo + T / 2f, y + AlturaSirena, (AnchoPasillo + W) / 2f), Vector3.right, VolumenSirena);
-            Pulsador(al, "Pulsador_" + np, V(xEsc, y + AlturaPulsador, EscZIni + 1.3f), Vector3.right);
-            Extintor(al, "Extintor_" + np, V(xEsc, y, EscZIni + 3.8f), Vector3.right);
-        }
-
-        static Hueco ConstruirBalcon(Transform piso, int p)
-        {
-            float y = Y(p);
-            var s = NuevaSala(piso, NombrePiso(p) + "_Balcon", BalconX0, -BalconFondo, BalconX1, 0, y);
-            var est = Grupo("Estructura", s.T);
-            Losa(est, "Losa_Balcon", BalconX0, -BalconFondo, BalconX1, 0.02f, y);
-            Caja("Baranda_Frente", est, V(s.CX, y + 0.55f, -BalconFondo + 0.04f), V(s.Ancho, 1.1f, 0.08f), mCoral);
-            Caja("Baranda_Izq", est, V(BalconX0 + 0.04f, y + 0.55f, -BalconFondo / 2f), V(0.08f, 1.1f, BalconFondo), mCoral);
-            Caja("Baranda_Der", est, V(BalconX1 - 0.04f, y + 0.55f, -BalconFondo / 2f), V(0.08f, 1.1f, BalconFondo), mCoral);
-            float zm = -BalconFondo * 0.55f;
-            for (float x = BalconX0 + 1.6f; x < BalconX1 - 1.2f; x += 3.2f)
-            {
-                if (Mathf.Abs(x - PuertaBalconX) < 1.4f) continue;
-                Mueble(s, "Mesa", x, zm, 0, 1.0f, 0.75f, 0.8f, mMadera);
-                Mueble(s, "Asiento", x - 0.85f, zm, 0, 0.45f, 0.45f, 0.8f, mPlastico);
-                Mueble(s, "Asiento", x + 0.85f, zm, 0, 0.45f, 0.45f, 0.8f, mPlastico);
-            }
-            Destino(s, PuertaBalconX, -0.7f);
-            Destino(s, s.CX + 2.0f, -0.6f);
-            // Puerta de vidrio (se abre hacia el balcón)
-            HojaPuerta(s.T, "Puerta_Vidrio_Balcon", V(PuertaBalconX - AnchoPuertaBalcon / 2f, y, T / 2f), V(0, 0, -1), AnchoPuertaBalcon, mVidrio);
-            return HPuerta(PuertaBalconX, AnchoPuertaBalcon);
-        }
-
-        static void MurosExteriores(Transform est, int p, List<Hueco> frente, List<Hueco> fondo)
-        {
-            float y = Y(p);
-            MuroX(est, "Fachada_Frontal", 0, L, T / 2f, y, AltoMuro, mFachada, frente);
-            MuroX(est, "Fachada_Posterior", 0, L, W - T / 2f, y, AltoMuro, mFachada, fondo);
-            MuroZ(est, "Fachada_Extremo_Nucleo", T, W - T, T / 2f, y, AltoMuro, mMuroGris);
-            MuroZ(est, "Fachada_Extremo_Banos", T, W - T, L - T / 2f, y, AltoMuro, mFachada);
-        }
-
-        // =====================================================================
-        //  Techo, fachada decorativa, exterior
-        // =====================================================================
-        static void ConstruirTecho(Transform raiz)
-        {
-            var g = Grupo("Techo", raiz);
-            IgnorarEnNavMesh(g.gameObject);
-            float y = Y(PisosSuperiores + 1);
-            Losa(g, "Losa_Techo", 0, 0, L, W, y, mConcreto);
-            float h = AltoParapeto, yc = y + h / 2f;
-            Caja("Parapeto_Frente", g, V(L / 2f, yc, 0.1f), V(L + 0.4f, h, 0.4f), mCoral);
-            Caja("Parapeto_Fondo", g, V(L / 2f, yc, W - 0.1f), V(L + 0.4f, h, 0.4f), mCoral);
-            Caja("Parapeto_Nucleo", g, V(-0.1f, yc, W / 2f), V(0.4f, h, W), mCoral);
-            Caja("Parapeto_Banos", g, V(L + 0.1f, yc, W / 2f), V(0.4f, h, W), mCoral);
-        }
-
-        static void ConstruirFachada(Transform raiz)
-        {
-            var g = Grupo("Fachada", raiz);
-            float yTop = Y(PisosSuperiores + 1) + AltoParapeto;
-            // Marco coral en el frente
-            Caja("Marco_Coral_Nucleo", g, V(-0.1f, yTop / 2f, -0.1f), V(0.5f, yTop, 0.5f), mCoral, false);
-            Caja("Marco_Coral_Banos", g, V(L + 0.1f, yTop / 2f, -0.1f), V(0.5f, yTop, 0.5f), mCoral, false);
-            for (int p = 1; p <= PisosSuperiores; p++)
-                Caja("Franja_Losa_" + NombrePiso(p), g, V(L / 2f, Y(p) - EspesorLosa / 2f, -0.05f), V(L, EspesorLosa + 0.1f, 0.12f), mFachada, false);
-            // Celosía gris vertical en el núcleo de escaleras
-            var cel = Grupo("Celosia_Nucleo", g);
-            for (float z = EscZIni - 1f; z <= W; z += 0.35f)
-                Caja("Lama", cel, V(-0.3f, (ElevacionPB + yTop) / 2f, z), V(0.3f, yTop - ElevacionPB, 0.08f), mMuroGris, false);
-        }
-
-        static void ConstruirExterior(Transform raiz)
-        {
-            var ex = Grupo("Exterior", raiz);
-            float hT = 0.2f;
-            Caja("Terreno", ex, V(Terreno.center.x, -hT / 2f, Terreno.center.y), V(Terreno.width, hT, Terreno.height), mPasto);
-
-            // Superficies decorativas (sin colisor: el terreno ya es caminable)
-            var sup = Grupo("Superficies", ex);
-            Plano(sup, "Jardin_Frontal", Rect.MinMaxRect(0, -FondoJardin, L, 0), 0.01f, mJardin);
-            Plano(sup, "Vereda_Frontal", Rect.MinMaxRect(-4, -FondoJardin - 3f, L + 4f, -FondoJardin), 0.01f, mConcreto);
-            Plano(sup, "Calle", Rect.MinMaxRect(Terreno.xMin, -FondoJardin - 10f, Terreno.xMax, -FondoJardin - 4f), 0.01f, mAsfalto);
-            Plano(sup, "Plaza_Posterior", Rect.MinMaxRect(-3f, W, L + 4f, W + 6f), 0.01f, mConcreto);
-            Plano(sup, "Pasillo_Exterior_Banos", Rect.MinMaxRect(L, -FondoJardin - 3f, L + 4f, W + 6f), 0.012f, mConcreto);
-            Plano(sup, "Pasillo_Exterior_Nucleo", Rect.MinMaxRect(-3f, -FondoJardin - 3f, 0f, W + 6f), 0.012f, mConcreto);
-
-            // Puente de la entrada principal (rampa sobre el jardín)
-            var pu = Grupo("Puente_Entrada", ex);
-            float anchoP = AnchoPuertaPrincipal + 0.4f;
-            Rampa("Rampa_Puente", pu, V(PuertaPrincipalX, 0f, -LargoPuente), V(PuertaPrincipalX, ElevacionPB, 0f), anchoP, 0.3f, mConcreto);
-            BarandaRampa(pu, PuertaPrincipalX - anchoP / 2f, -LargoPuente, 0f, 0f, ElevacionPB);
-            BarandaRampa(pu, PuertaPrincipalX + anchoP / 2f, -LargoPuente, 0f, 0f, ElevacionPB);
-
-            // Rampa de la salida de emergencia hacia la plaza posterior
-            float xEmerg = PB_FinTiendaX + PB_AnchoPasilloPequeno / 2f;
-            var re = Grupo("Rampa_Emergencia", ex);
-            Rampa("Rampa", re, V(xEmerg, ElevacionPB, W), V(xEmerg, 0f, W + LargoRampaEmergencia), AnchoPuertaEmergencia + 0.4f, 0.3f, mConcreto);
-            BarandaRampa(re, xEmerg - AnchoPuertaEmergencia / 2f - 0.2f, W + LargoRampaEmergencia, W, 0f, ElevacionPB);
-            BarandaRampa(re, xEmerg + AnchoPuertaEmergencia / 2f + 0.2f, W + LargoRampaEmergencia, W, 0f, ElevacionPB);
-
-            // Pilotes blancos en el lado largo (PB)
-            var pil = Grupo("Pilotes", ex);
-            NoCaminable(pil.gameObject);
-            float hPil = Y(1) - EspesorLosa;
-            for (float x = 3f; x < L; x += 6f)
-            {
-                if (Mathf.Abs(x - PuertaPrincipalX) < AnchoPuertaPrincipal) continue;
-                Caja("Pilote", pil, V(x, hPil / 2f, -0.45f), V(0.45f, hPil, 0.45f), mFachada);
-            }
-
-            ConstruirPuntoEncuentro(raiz);
-            ConstruirSalidas(raiz, xEmerg);
-
-            // Cancha de fútbol (ambientación)
-            var can = Grupo("Cancha_Futbol", ex);
-            Plano(can, "Campo", Cancha, 0.01f, mJardin);
-            float lw = 0.12f;
-            Plano(can, "Linea_Sur", Rect.MinMaxRect(Cancha.xMin, Cancha.yMin, Cancha.xMax, Cancha.yMin + lw), 0.02f, mLinea);
-            Plano(can, "Linea_Norte", Rect.MinMaxRect(Cancha.xMin, Cancha.yMax - lw, Cancha.xMax, Cancha.yMax), 0.02f, mLinea);
-            Plano(can, "Linea_Oeste", Rect.MinMaxRect(Cancha.xMin, Cancha.yMin, Cancha.xMin + lw, Cancha.yMax), 0.02f, mLinea);
-            Plano(can, "Linea_Este", Rect.MinMaxRect(Cancha.xMax - lw, Cancha.yMin, Cancha.xMax, Cancha.yMax), 0.02f, mLinea);
-            Plano(can, "Linea_Media", Rect.MinMaxRect(Cancha.center.x - lw / 2f, Cancha.yMin, Cancha.center.x + lw / 2f, Cancha.yMax), 0.02f, mLinea);
-            var arcos = Grupo("Arcos", can);
-            NoCaminable(arcos.gameObject);
-            foreach (float xa in new[] { Cancha.xMin + 0.3f, Cancha.xMax - 0.3f })
-            {
-                Cilindro("Poste", arcos, V(xa, 0, Cancha.center.y - 3.66f), 0.12f, 2.44f, mLinea);
-                Cilindro("Poste", arcos, V(xa, 0, Cancha.center.y + 3.66f), 0.12f, 2.44f, mLinea);
-                Caja("Travesano", arcos, V(xa, 2.44f, Cancha.center.y), V(0.12f, 0.12f, 7.32f), mLinea, false);
-            }
-
-            // Árboles
-            var arb = Grupo("Arboles", ex);
-            NoCaminable(arb.gameObject);
-            float zCalle = -FondoJardin - 3.6f;
-            for (float x = Terreno.xMin + 5f; x < Terreno.xMax - 3f; x += 8f)
-            {
-                if (Mathf.Abs(x - PuertaPrincipalX) < 4f) continue;
-                if (x > PatioLadrillo.xMin - 1f && x < PatioLadrillo.xMax + 1f) continue;
-                Arbol(arb, x, zCalle);
-            }
-            for (float z = W + 10f; z < Terreno.yMax - 3f; z += 7f) { Arbol(arb, -8f, z); Arbol(arb, L + 10f, z); }
-
-            // Muros límite invisibles (el jugador no sale del escenario)
-            var lim = Grupo("Limites_Invisibles", ex);
-            IgnorarEnNavMesh(lim.gameObject);
-            float h = AltoMuroLimite, e = 0.5f;
-            var r = Terreno;
-            Invisible(lim, "Limite_Sur", V(r.center.x, h / 2f, r.yMin - e / 2f), V(r.width + 2 * e, h, e));
-            Invisible(lim, "Limite_Norte", V(r.center.x, h / 2f, r.yMax + e / 2f), V(r.width + 2 * e, h, e));
-            Invisible(lim, "Limite_Oeste", V(r.xMin - e / 2f, h / 2f, r.center.y), V(e, h, r.height));
-            Invisible(lim, "Limite_Este", V(r.xMax + e / 2f, h / 2f, r.center.y), V(e, h, r.height));
-        }
-
-        static void ConstruirPuntoEncuentro(Transform raiz)
-        {
-            var pe = new Sala { Nombre = "PuntoEncuentro", Y = 0f };
-            var go = new GameObject("PuntoEncuentro");
-            go.transform.SetParent(raiz, false);
-            var z = ZonaPuntoEncuentro;
-            pe.X0 = z.xMin; pe.X1 = z.xMax; pe.Z0 = z.yMin; pe.Z1 = z.yMax;
-            go.transform.position = V(pe.CX, 0, pe.CZ);
-            pe.T = go.transform;
-            pe.Muebles = Grupo("Mobiliario", pe.T);
-            NoCaminable(pe.Muebles.gameObject);
-            pe.Destinos = Grupo("Destinos", pe.T);
-
-            Plano(pe.T, "Patio_Ladrillo", PatioLadrillo, 0.015f, mLadrillo);
-            Plano(pe.T, "Zona_Marcada", z, 0.025f, mZonaEncuentro);
-
-            // Banco techado
-            float bx = PatioLadrillo.center.x, bz = PatioLadrillo.yMax - 3f;
-            Mueble(pe, "Banco", bx, bz, 0, 3.5f, 0.45f, 0.55f, mMadera);
-            foreach (var dx in new[] { -2f, 2f })
-                foreach (var dz in new[] { -1.2f, 1.2f })
-                    Caja("Poste_Techo", pe.Muebles, V(bx + dx, 1.25f, bz + dz), V(0.12f, 2.5f, 0.12f), mMetal);
-            Caja("Techo_Banco", pe.T, V(bx, 2.55f, bz), V(4.6f, 0.1f, 3.0f), mCoral, false);
-
-            // Letrero "PUNTO DE ENCUENTRO"
-            float lx = z.xMax + 1.0f, lz = z.center.y;
-            // Una sola placa con texto en las dos caras; los postes la enmarcan por los lados (no tapan el texto).
-            const float anchoPE = 2.0f, altoPE = 0.8f;
-            foreach (float lado in new[] { -1f, 1f })
-                Caja("Poste_Letrero", pe.Muebles, V(lx, 1.25f, lz + lado * (anchoPE / 2f + 0.05f)), V(0.1f, 2.5f, 0.1f), mMetal);
-            Letrero(pe.T, "Letrero_PuntoEncuentro", "PUNTO DE\nENCUENTRO", V(lx, 2.0f, lz), Vector3.right, mZonaEncuentro, Color.white,
-                anchoPE, altoPE, dobleCara: true, grosor: 0.04f, apoyar: false); // va entre sus dos postes
-
-            // Sirena exterior (más suave) en un poste junto a la zona, mirando al edificio
-            float sz = z.yMin - 0.6f;
-            Caja("Poste_Sirena", pe.Muebles, V(lx, (AlturaSirena + 0.3f) / 2f, sz), V(0.12f, AlturaSirena + 0.3f, 0.12f), mMetal);
-            Sirena(pe.T, "Sirena_Exterior_PuntoEncuentro", V(lx + 0.06f, AlturaSirena, sz), Vector3.right, VolumenSirenaExterior);
-
-            // Destinos en cuadrícula dentro de la zona marcada
-            int nx = 4, nz = 5;
-            for (int i = 0; i < nx; i++)
-                for (int k = 0; k < nz; k++)
-                    Destino(pe, z.xMin + z.width * (i + 0.5f) / nx, z.yMin + z.height * (k + 0.5f) / nz);
-        }
-
-        static void ConstruirSalidas(Transform raiz, float xEmerg)
-        {
-            var g = Grupo("Salidas", raiz);
-            var sp = NuevaSala(g, "Salida_Principal", PuertaPrincipalX - 2f, -LargoPuente - 2f, PuertaPrincipalX + 2f, -LargoPuente, 0f);
-            Destino(sp, PuertaPrincipalX, -LargoPuente - 1f);
-            Destino(sp, PuertaPrincipalX - 1.5f, -LargoPuente - 1.5f);
-            Destino(sp, PuertaPrincipalX + 1.5f, -LargoPuente - 1.5f);
-            var umbralP = new GameObject("Umbral_Puerta");
-            umbralP.transform.SetParent(sp.T, false);
-            umbralP.transform.position = V(PuertaPrincipalX, ElevacionPB, 0f);
-
-            float z0 = W + LargoRampaEmergencia;
-            var se = NuevaSala(g, "Salida_Emergencia", xEmerg - 2f, z0, xEmerg + 2f, z0 + 2f, 0f);
-            Destino(se, xEmerg, z0 + 1f);
-            Destino(se, xEmerg - 1.5f, z0 + 1.5f);
-            Destino(se, xEmerg + 1.5f, z0 + 1.5f);
-            var umbralE = new GameObject("Umbral_Puerta");
-            umbralE.transform.SetParent(se.T, false);
-            umbralE.transform.position = V(xEmerg, ElevacionPB, W);
-        }
-
-        static void Plano(Transform p, string n, Rect r, float y, Material m)
-            => Caja(n, p, V(r.center.x, y - 0.005f, r.center.y), V(r.width, 0.01f, r.height), m, false);
-
-        static void BarandaRampa(Transform p, float x, float zA, float zB, float yA, float yB)
-        {
-            Vector3 a = V(x, yA + 1.0f, zA), b = V(x, yB + 1.0f, zB);
-            var go = Rampa("Baranda", p, a, b, 0.06f, 0.06f, mMetal);
-            Cilindro("Poste", p, V(x, yA, zA), 0.06f, 1.0f, mMetal);
-            Cilindro("Poste", p, V(x, yB, zB), 0.06f, 1.0f, mMetal);
-            NoCaminable(go);
-        }
-
-        static void Arbol(Transform p, float x, float z)
-        {
-            var g = Grupo("Arbol", p);
-            Cilindro("Tronco", g, V(x, 0, z), 0.35f, 2.4f, mTronco);
-            var copa = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            copa.name = "Copa";
-            copa.transform.SetParent(g, false);
-            copa.transform.position = V(x, 3.4f, z);
-            copa.transform.localScale = V(3f, 2.6f, 3f);
-            copa.GetComponent<MeshRenderer>().sharedMaterial = mFollaje;
-            Object.DestroyImmediate(copa.GetComponent<Collider>());
-        }
-
-        static void Invisible(Transform p, string n, Vector3 c, Vector3 s)
-        {
-            var go = Caja(n, p, c, s, mConcreto);
-            go.GetComponent<MeshRenderer>().enabled = false;
-        }
-
-        // =====================================================================
-        //  Mobiliario
-        // =====================================================================
-        static void Pupitre(Sala s, float x, float z)
-        {
-            Mueble(s, "Pupitre", x, z, 0, 0.6f, 0.75f, 0.45f, mMadera);
-            Mueble(s, "Silla", x, z - 0.45f, 0, 0.42f, 0.45f, 0.42f, mPlastico);
-        }
-
-        static void Computadora(Sala s, float x, float z, float yMesa = 0.75f)
-        {
-            Mueble(s, "Monitor", x, z + 0.1f, yMesa, 0.5f, 0.35f, 0.05f, mOscuro, false);
-            Mueble(s, "CPU", x + 0.38f, z + 0.05f, yMesa, 0.18f, 0.4f, 0.4f, mOscuro, false);
-        }
-
-        static void AmueblarAula(Sala s, bool lab)
-        {
-            float m = T / 2f + 0.35f;
-            float xi0 = s.X0 + m, xi1 = s.X1 - m, cx = s.CX, pasillo = 1.0f;
-            float zFrente = s.Z1 - 2.4f;
-            float sepZ = lab ? 1.5f : 1.1f;
-            float zPrimera = s.Z0 + 2.2f;
-
-            void Bloque(float a, float b, float z)
-            {
-                if (b - a < 0.6f) return;
-                if (lab)
-                {
-                    Mueble(s, "Mesa_Lab", (a + b) / 2f, z, 0, b - a, 0.75f, 0.6f, mMadera);
-                    int n = Mathf.Max(1, Mathf.FloorToInt((b - a) / 0.9f));
-                    for (int i = 0; i < n; i++)
-                    {
-                        float x = a + (b - a) * (i + 0.5f) / n;
-                        Computadora(s, x - 0.15f, z);
-                        Mueble(s, "Silla", x, z - 0.6f, 0, 0.42f, 0.45f, 0.42f, mPlastico);
-                    }
-                }
-                else
-                {
-                    int n = Mathf.Max(1, Mathf.FloorToInt((b - a + 0.25f) / 0.85f));
-                    for (int i = 0; i < n; i++) Pupitre(s, a + (b - a) * (i + 0.5f) / n, z);
-                }
-            }
-
-            for (float z = zPrimera; z <= zFrente - 0.6f; z += sepZ)
-            {
-                Bloque(xi0, cx - pasillo / 2f, z);
-                Bloque(cx + pasillo / 2f, xi1, z);
-            }
-
-            // Frente: proyector + pantalla a la izquierda, pizarra acrílica a la derecha, escritorio del docente
-            float w = s.Ancho, zMuro = s.Z1 - T / 2f - 0.03f;
-            Mueble(s, "Pizarra", s.X0 + 0.72f * w, zMuro, 0.9f, Mathf.Min(2.4f, w * 0.42f), 1.2f, 0.04f, mPizarra);
-            Mueble(s, "Pantalla_Proyector", s.X0 + 0.28f * w, zMuro, 0.9f, Mathf.Min(1.8f, w * 0.38f), 1.2f, 0.03f, mPantalla);
-            Mueble(s, "Proyector", s.X0 + 0.28f * w, s.Z1 - 4.0f, AltoMuro - 0.4f, 0.35f, 0.15f, 0.3f, mOscuro, false);
-            Mueble(s, "Escritorio_Docente", s.X1 - 1.0f, s.Z1 - 1.6f, 0, 1.1f, 0.75f, 0.6f, mMadera);
-            if (lab) Computadora(s, s.X1 - 1.15f, s.Z1 - 1.6f);
-
-            Destino(s, s.X0 + 1.0f, s.Z0 + 1.0f);              // junto a la puerta
-            Destino(s, cx, s.Z0 + 1.6f);
-            Destino(s, cx, (zPrimera + zFrente) / 2f);         // pasillo central
-            Destino(s, cx, zFrente);
-            Destino(s, s.X0 + 0.28f * w, s.Z1 - 1.0f);         // frente
-        }
-
-        static void AmueblarAulaPequena(Sala s)
-        {
-            float zFrente = s.Z1 - 1.4f;
-            for (float z = s.Z0 + 1.5f; z <= zFrente - 0.4f; z += 1.1f)
-            {
-                Pupitre(s, s.X0 + 0.8f, z);
-                Pupitre(s, s.X1 - 0.8f, z);
-            }
-            Mueble(s, "Pizarra", s.CX, s.Z1 - T / 2f - 0.03f, 0.9f, Mathf.Min(2.0f, s.Ancho * 0.6f), 1.2f, 0.04f, mPizarra);
-            Destino(s, s.X0 + 0.9f, s.Z0 + 0.5f);
-            Destino(s, s.CX, s.CZ);
-            Destino(s, s.CX, s.Z1 - 1.0f);
-        }
-
-        static void AmueblarAuditorio(Sala s)
-        {
-            float cx = s.CX;
-            // Escenario + pantalla
-            float zEsc = s.Z1 - 2.4f;
-            Mueble(s, "Escenario", cx, (zEsc + s.Z1) / 2f, 0, s.Ancho - 0.4f, 0.4f, s.Z1 - zEsc - 0.2f, mMadera);
-            Mueble(s, "Pantalla", cx, s.Z1 - T / 2f - 0.03f, 1.0f, Mathf.Min(5f, s.Ancho * 0.5f), 2.2f, 0.03f, mPantalla);
-            Mueble(s, "Atril", cx + 2.0f, zEsc + 0.8f, 0.4f, 0.5f, 1.1f, 0.4f, mMadera);
-            // Filas de butacas con pasillos laterales y central
-            float lateral = 1.0f, central = 1.2f;
-            for (float z = s.Z0 + 2.0f; z <= zEsc - 1.2f; z += 0.95f)
-            {
-                float a0 = s.X0 + T / 2f + lateral, a1 = cx - central / 2f;
-                float b0 = cx + central / 2f, b1 = s.X1 - T / 2f - lateral;
-                Mueble(s, "Fila_Butacas", (a0 + a1) / 2f, z, 0, a1 - a0, 0.45f, 0.5f, mTela);
-                Mueble(s, "Fila_Butacas", (b0 + b1) / 2f, z, 0, b1 - b0, 0.45f, 0.5f, mTela);
-                Mueble(s, "Respaldo", (a0 + a1) / 2f, z - 0.22f, 0.45f, a1 - a0, 0.45f, 0.06f, mTela, false);
-                Mueble(s, "Respaldo", (b0 + b1) / 2f, z - 0.22f, 0.45f, b1 - b0, 0.45f, 0.06f, mTela, false);
-            }
-            Destino(s, s.X0 + 1.0f, s.Z0 + 0.9f);
-            Destino(s, s.X1 - 1.6f, s.Z0 + 0.9f);
-            Destino(s, cx, s.Z0 + 2.5f);
-            Destino(s, cx, s.CZ);
-            Destino(s, cx, zEsc - 0.6f);
-            Destino(s, s.X0 + T / 2f + lateral / 2f + 0.1f, s.CZ);
-            Destino(s, s.X1 - T / 2f - lateral / 2f - 0.1f, s.CZ);
-        }
-
-        static void AmueblarBiblioteca(Sala s)
-        {
-            // Recepción a la izquierda al entrar
-            float xr1 = PuertaBibliotecaX - AnchoPuertaDoble / 2f - 0.4f;
-            Mueble(s, "Recepcion_Mostrador", (s.X0 + T / 2f + 0.3f + xr1) / 2f, s.Z0 + 1.3f, 0, xr1 - s.X0 - 0.6f, 1.05f, 0.6f, mMadera);
-            Mueble(s, "Recepcion_Mostrador_Lateral", xr1 - 0.3f, s.Z0 + 0.8f, 0, 0.6f, 1.05f, 1.0f, mMadera);
-            Computadora(s, s.X0 + 1.4f, s.Z0 + 1.3f, 1.05f);
-            // Estantes en el muro izquierdo y en el fondo
-            for (float z = s.Z0 + 3.0f; z <= s.Z1 - 1.0f; z += 2.0f)
-                Mueble(s, "Estante", s.X0 + T / 2f + 0.25f, z, 0, 0.45f, 2.0f, 1.8f, mMadera);
-            for (float x = s.X0 + 2.0f; x <= s.X1 - 1.0f; x += 2.2f)
-                Mueble(s, "Estante", x, s.Z1 - T / 2f - 0.25f, 0, 1.8f, 2.0f, 0.45f, mMadera);
-            // Mesas con sillas
-            for (float x = s.X0 + 4.5f; x <= s.X1 - 1.8f; x += 3.2f)
-                for (float z = s.Z0 + 3.0f; z <= s.Z1 - 2.4f; z += 2.4f)
-                {
-                    Mueble(s, "Mesa", x, z, 0, 1.8f, 0.75f, 0.9f, mMadera);
-                    for (int i = -1; i <= 1; i += 2)
-                    {
-                        Mueble(s, "Silla", x - 0.45f, z + i * 0.7f, 0, 0.42f, 0.45f, 0.42f, mPlastico);
-                        Mueble(s, "Silla", x + 0.45f, z + i * 0.7f, 0, 0.42f, 0.45f, 0.42f, mPlastico);
-                    }
-                }
-            // Destinos en los pasillos entre mesas
-            Destino(s, PuertaBibliotecaX, s.Z0 + 1.0f);
-            Destino(s, s.X0 + 2.0f, s.Z0 + 2.2f);
-            for (float x = s.X0 + 4.5f + 1.6f; x <= s.X1 - 1.8f; x += 3.2f)
-                for (float z = s.Z0 + 2.0f; z <= s.Z1 - 2.0f; z += 3.0f)
-                    Destino(s, x, z);
-        }
-
-        static void AmueblarCentroComputo(Sala s, bool racks)
-        {
-            bool largoEnX = s.Ancho >= s.Fondo;
-            if (largoEnX)
-            {
-                for (float x = s.X0 + 1.0f; x <= s.X1 - 1.0f; x += 1.3f)
-                {
-                    Mueble(s, "Escritorio", x, s.Z1 - T / 2f - 0.4f, 0, 1.2f, 0.75f, 0.7f, mMadera);
-                    Computadora(s, x, s.Z1 - T / 2f - 0.4f);
-                    Mueble(s, "Silla", x, s.Z1 - 1.3f, 0, 0.42f, 0.45f, 0.42f, mPlastico);
-                }
-                Mueble(s, "Mesa_Central", s.CX, s.CZ - 0.6f, 0, Mathf.Min(3f, s.Ancho - 3f), 0.75f, 1.0f, mMadera);
-                Destino(s, s.CX, s.Z0 + 1.0f);
-                Destino(s, s.X0 + 1.0f, s.CZ);
-                Destino(s, s.X1 - 1.0f, s.CZ);
-            }
-            else
-            {
-                for (float z = s.Z0 + 1.0f; z <= s.Z1 - 1.0f; z += 1.3f)
-                {
-                    if (racks && z > s.Z1 - 3.5f) break;
-                    if (Mathf.Abs(z - s.CZ) < 1.0f && !racks) continue; // libre frente a la puerta
-                    Mueble(s, "Escritorio", s.X1 - T / 2f - 0.4f, z, 0, 0.7f, 0.75f, 1.2f, mMadera);
-                    Mueble(s, "Monitor", s.X1 - T / 2f - 0.5f, z, 0.75f, 0.05f, 0.35f, 0.5f, mOscuro, false);
-                    Mueble(s, "Silla", s.X1 - 1.25f, z, 0, 0.42f, 0.45f, 0.42f, mPlastico);
-                }
-                Destino(s, s.X0 + 0.9f, s.CZ);
-                Destino(s, s.CX - 0.3f, s.Z0 + 1.5f);
-                Destino(s, s.CX - 0.3f, s.Z1 - 1.5f);
-            }
-            if (racks)
-            {
-                for (float x = s.X0 + 0.8f; x <= s.X1 - 0.8f; x += 0.75f)
-                    Mueble(s, "Rack_Red", x, s.Z1 - T / 2f - 0.55f - (largoEnX ? 1.6f : 0f), 0, 0.6f, 2.0f, 0.9f, mOscuro);
-            }
-        }
-
-        static void AmueblarCPD(Sala s)
-        {
-            for (float x = s.X0 + 0.9f; x <= s.X1 - 0.9f; x += 0.75f)
-                Mueble(s, "Rack_Servidor", x, s.Z1 - T / 2f - 0.6f, 0, 0.6f, 2.0f, 1.0f, mOscuro);
-            Mueble(s, "Escritorio", s.CX, s.Z0 + 2.4f, 0, 2.4f, 0.75f, 0.7f, mMadera);
-            Computadora(s, s.CX - 0.6f, s.Z0 + 2.4f);
-            Computadora(s, s.CX + 0.6f, s.Z0 + 2.4f);
-            Mueble(s, "Silla", s.CX, s.Z0 + 1.7f, 0, 0.42f, 0.45f, 0.42f, mPlastico);
-            Destino(s, s.X0 + 1.0f, s.Z0 + 1.0f);
-            Destino(s, s.CX, s.CZ + 0.5f);
-            Destino(s, s.X1 - 1.0f, s.Z0 + 1.2f);
-        }
-
-        static void AmueblarOficina(Sala s)
-        {
-            Mueble(s, "Escritorio", s.CX, s.Z1 - 2.0f, 0, 1.6f, 0.75f, 0.8f, mMadera);
-            Computadora(s, s.CX, s.Z1 - 2.0f);
-            Mueble(s, "Silla", s.CX, s.Z1 - 1.3f, 0, 0.45f, 0.5f, 0.45f, mPlastico);
-            Mueble(s, "Silla_Visita", s.CX - 0.5f, s.Z1 - 2.9f, 0, 0.45f, 0.45f, 0.45f, mPlastico);
-            Mueble(s, "Silla_Visita", s.CX + 0.5f, s.Z1 - 2.9f, 0, 0.45f, 0.45f, 0.45f, mPlastico);
-            Mueble(s, "Estante", s.X1 - T / 2f - 0.25f, s.CZ, 0, 0.45f, 1.9f, 2.0f, mMadera);
-            Mueble(s, "Mesa_Reuniones", s.CX - 0.3f, s.Z0 + 3.2f, 0, 1.4f, 0.75f, 1.0f, mMadera);
-            Destino(s, s.X0 + 1.0f, s.Z0 + 1.0f);
-            Destino(s, s.CX, s.CZ + 0.3f);
-        }
-
-        static void AmueblarDocentes(Sala s)
-        {
-            float largo = Mathf.Max(1.2f, s.Ancho - 2.4f);
-            Mueble(s, "Mesa_Docentes", s.CX, s.CZ + 0.4f, 0, largo, 0.75f, 1.2f, mMadera);
-            for (float x = s.CX - largo / 2f + 0.4f; x <= s.CX + largo / 2f - 0.3f; x += 0.8f)
-            {
-                Mueble(s, "Silla", x, s.CZ + 0.4f - 0.85f, 0, 0.42f, 0.45f, 0.42f, mPlastico);
-                Mueble(s, "Silla", x, s.CZ + 0.4f + 0.85f, 0, 0.42f, 0.45f, 0.42f, mPlastico);
-            }
-            Destino(s, s.CX, s.Z0 + 0.8f);
-            Destino(s, s.X0 + 0.7f, s.CZ);
-            Destino(s, s.X1 - 0.7f, s.CZ);
-        }
-
-        static void AmueblarTienda(Sala s)
-        {
-            Mueble(s, "Mostrador", s.CX + 0.5f, s.Z0 + 2.6f, 0, s.Ancho - 3.0f, 1.0f, 0.6f, mMadera);
-            for (float x = s.X0 + 1.0f; x <= s.X1 - 1.0f; x += 1.4f)
-                Mueble(s, "Estante", x, s.Z1 - T / 2f - 0.25f, 0, 1.2f, 1.9f, 0.45f, mMadera);
-            for (float z = s.Z0 + 4.2f; z <= s.Z1 - 1.5f; z += 1.6f)
-                Mueble(s, "Estante", s.X1 - T / 2f - 0.25f, z, 0, 0.45f, 1.9f, 1.2f, mMadera);
-            Destino(s, s.X0 + 1.6f, s.Z0 + 1.2f);
-            Destino(s, s.CX, s.Z0 + 1.6f);
-            Destino(s, s.CX, s.Z1 - 2.0f);
-        }
-
-        static void AmueblarEstudio(Sala s)
-        {
-            for (float x = s.X0 + 1.4f; x <= s.X1 - 1.2f; x += 2.4f)
-            {
-                float z = s.CZ + 0.2f;
-                Mueble(s, "Mesa_Estudio", x, z, 0, 1.6f, 0.75f, 0.9f, mMadera);
-                Mueble(s, "Silla", x - 0.4f, z - 0.7f, 0, 0.42f, 0.45f, 0.42f, mPlastico);
-                Mueble(s, "Silla", x + 0.4f, z - 0.7f, 0, 0.42f, 0.45f, 0.42f, mPlastico);
-                Mueble(s, "Silla", x - 0.4f, z + 0.7f, 0, 0.42f, 0.45f, 0.42f, mPlastico);
-                Mueble(s, "Silla", x + 0.4f, z + 0.7f, 0, 0.42f, 0.45f, 0.42f, mPlastico);
-            }
-            Mueble(s, "Pizarra", s.CX, s.Z1 - T / 2f - 0.03f, 0.9f, 2.4f, 1.2f, 0.04f, mPizarra);
-            Destino(s, s.CX, s.Z0 + 0.6f);
-            Destino(s, s.X0 + 2.6f, s.CZ);
-            Destino(s, s.CX, s.Z1 - 0.9f);
-        }
-
-        static void AmueblarBano(Sala s, bool hombres)
-        {
-            float xc0 = s.X1 - T / 2f - 1.5f, xc1 = s.X1 - T / 2f;
-            float zIni = hombres ? Mathf.Max(s.Z0 + 4.0f, s.Z1 - 4.5f) : s.Z0 + 0.4f;
-            float zFin = hombres ? s.Z1 - 0.2f : s.Z1 - 0.4f;
-            int n = Mathf.Max(1, Mathf.FloorToInt((zFin - zIni) / 1.1f));
-            float paso = (zFin - zIni) / n;
-            for (int i = 0; i <= n; i++)
-                Mueble(s, "Mampara", (xc0 + xc1) / 2f, zIni + i * paso, 0.1f, 1.5f, 1.9f, 0.05f, mAzulejo);
-            for (int i = 0; i < n; i++)
-                Mueble(s, "Inodoro", xc1 - 0.35f, zIni + (i + 0.5f) * paso, 0, 0.6f, 0.45f, 0.4f, mPizarra);
-            if (hombres)
-                for (float z = s.Z0 + 0.8f; z < zIni - 0.5f; z += 0.9f)
-                    Mueble(s, "Urinario", xc1 - 0.2f, z, 0.5f, 0.35f, 0.6f, 0.4f, mPizarra);
-            // Lavamanos junto al muro de acceso
-            float zLav = hombres ? s.Z1 - 0.5f : s.Z0 + T / 2f + 0.3f;
-            Mueble(s, "Lavamanos", s.X0 + 1.7f, zLav, 0, 1.8f, 0.85f, 0.5f, mPizarra);
-            Destino(s, s.X0 + 0.9f, hombres ? (DivisionBanosZ + FondoVestibulo) / 2f : DivisionBanosZ / 2f);
-            Destino(s, (s.X0 + xc0) / 2f, s.CZ);
         }
     }
 }

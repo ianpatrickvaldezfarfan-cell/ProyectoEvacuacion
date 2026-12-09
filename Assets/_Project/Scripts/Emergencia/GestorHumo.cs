@@ -183,15 +183,37 @@ namespace FICCT.Emergencia
                     if (ps.Count > 0) _enlaces.Add(new Enlace { a = a, b = b, puertas = ps });
                 }
 
-            // Enlaces verticales por la escalera: celdas de "*_Hall_Escalera" que contienen el pie de la escalera.
-            var puntoEscalera = new Vector3(2f, 0f, 8f);
-            var halls = _celdas.Where(c => c.sala.EndsWith("_Hall_Escalera") && ContieneXZ(c.limites, puntoEscalera, 0f))
+            // Enlaces verticales por la escalera: en cada piso, la celda de "*_Hall_Escalera" más cercana a la escalera
+            // (centro de los tramos "Escalera_*" que genera el builder).
+            var puntoEscalera = CentroEscalera();
+            float DistEsc(Celda c) => Vector2.Distance(new Vector2(c.limites.center.x, c.limites.center.z), new Vector2(puntoEscalera.x, puntoEscalera.z));
+            var halls = _celdas.Where(c => c.sala.EndsWith("_Hall_Escalera"))
+                               .GroupBy(c => Mathf.RoundToInt(c.Suelo))
+                               .Select(g => g.OrderBy(DistEsc).First())
                                .OrderBy(c => c.Suelo).ToList();
             for (int i = 0; i + 1 < halls.Count; i++)
                 _enlaces.Add(new Enlace { a = halls[i], b = halls[i + 1], vertical = true });
 
             Debug.Log($"[GestorHumo] {_celdas.Count} celdas de humo, {_enlaces.Count} conexiones " +
                       $"({_enlaces.Count(e => e.puertas != null)} por puertas, {_enlaces.Count(e => e.vertical)} por la escalera).");
+        }
+
+        /// <summary>Centro (XZ) de la escalera del núcleo, a partir de los renderers del grupo "Escalera".</summary>
+        static Vector3 CentroEscalera()
+        {
+            var raiz = EdificioFICCT.Raiz;
+            var esc = raiz != null ? raiz.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "Escalera") : null;
+            if (esc != null)
+            {
+                Bounds b = default; bool hay = false;
+                foreach (var c in esc.GetComponentsInChildren<Collider>(true))
+                {
+                    if (!hay) { b = c.bounds; hay = true; } else b.Encapsulate(c.bounds);
+                }
+                if (hay) return b.center;
+            }
+            Debug.LogWarning("[GestorHumo] No se encontró la escalera del edificio: el humo no subirá de piso.");
+            return Vector3.positiveInfinity;
         }
 
         static bool ContactoXZ(Bounds a, Bounds b, float m) =>
