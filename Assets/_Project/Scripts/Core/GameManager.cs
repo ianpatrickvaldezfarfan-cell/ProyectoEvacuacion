@@ -26,6 +26,12 @@ namespace FICCT.Core
         public int desorientadosGuiados;   // desorientados que el jugador guió y llegaron
         public int redirigidos;            // NPCs que cambiaron de salida por la ruta bloqueada
         public List<string> salidasBloqueadas;
+        public int fuegosIniciados;        // focos de fuego que llegaron a encenderse
+        public int fuegosApagados;         // apagados con el extintor
+        public int puertasCerradasHumo;    // misión: puertas cerradas para frenar el humo
+        public bool jugadorMurio;
+        public string causaMuerte;         // "humo" / "fuego"
+        public string motivoFin;           // texto legible de por qué terminó
     }
 
     /// <summary>
@@ -79,6 +85,14 @@ namespace FICCT.Core
         public IReadOnlyCollection<string> SalidasBloqueadas => _bloqueadas;
         public ResultadoSimulacro Resultado { get; private set; }
 
+        // --- Fuego, humo y jugador ---
+        public int FuegosIniciados { get; private set; }
+        public int FuegosApagados { get; private set; }
+        public int PuertasCerradasHumo { get; private set; }
+        public bool JugadorMurio { get; private set; }
+        public string CausaMuerte { get; private set; }
+        public string MotivoFin { get; private set; }
+
         /// <summary>(anterior, nuevo)</summary>
         public event Action<EstadoSimulacro, EstadoSimulacro> OnEstadoCambiado;
         public event Action OnEmergenciaIniciada;
@@ -88,6 +102,8 @@ namespace FICCT.Core
         public event Action<string> OnSalidaBloqueada;
         /// <summary>Una persona llegó al punto de encuentro (true = era una persona atrapada, salvada).</summary>
         public event Action<bool> OnPersonaLlego;
+        /// <summary>Mensaje corto para mostrar en pantalla (HUD): "¡Incendio en ...!", "Puerta cerrada: frenas el humo"...</summary>
+        public event Action<string> OnAviso;
 
         InputAction _teclaEmergencia;
         Transform _jugador;
@@ -190,12 +206,15 @@ namespace FICCT.Core
             if (Estado != EstadoSimulacro.Emergencia) return;
             EvacuacionExitosa = exito;
             EsperandoConteo = false;
+            if (string.IsNullOrEmpty(MotivoFin))
+                MotivoFin = exito ? "Llegaste al punto de encuentro" : "Se agotó el tiempo de evacuación";
             Resultado = CalcularResultado();
             CambiarEstado(EstadoSimulacro.Finalizado);
             var r = Resultado;
             Debug.Log($"[GameManager] Evacuación finalizada ({(exito ? "éxito" : "fracaso")}) en {TiempoEvacuacion:0.0} s · " +
                       $"evacuados {r.evacuados}/{r.personas} (no llegaron {r.noLlegaron}) · salvadas {r.salvadas}/{r.atrapadas} · " +
-                      $"desorientados guiados {r.desorientadosGuiados} · redirigidos {r.redirigidos}");
+                      $"desorientados guiados {r.desorientadosGuiados} · redirigidos {r.redirigidos} · fuegos apagados {r.fuegosApagados}/{r.fuegosIniciados} · " +
+                      $"puertas contra humo {r.puertasCerradasHumo} · {r.motivoFin}");
             OnEvacuacionFinalizada?.Invoke(exito, TiempoEvacuacion);
         }
 
@@ -248,6 +267,26 @@ namespace FICCT.Core
 
         public bool SalidaBloqueada(string salida) => _bloqueadas.Contains(salida);
 
+        // ------------------------------------------------------------------ Fuego, humo, jugador
+
+        public void Avisar(string texto) => OnAviso?.Invoke(texto);
+
+        public void RegistrarFuego() { if (Estado != EstadoSimulacro.Finalizado) FuegosIniciados++; }
+
+        public void RegistrarFuegoApagado() { if (Estado != EstadoSimulacro.Finalizado) FuegosApagados++; }
+
+        public void RegistrarPuertaCerradaHumo() { if (Estado == EstadoSimulacro.Emergencia) PuertasCerradasHumo++; }
+
+        /// <summary>La vida del jugador llegó a 0: el simulacro termina en fracaso.</summary>
+        public void RegistrarMuerteJugador(string causa)
+        {
+            if (Estado != EstadoSimulacro.Emergencia || JugadorMurio) return;
+            JugadorMurio = true;
+            CausaMuerte = causa;
+            MotivoFin = causa == "humo" ? "Moriste por inhalar humo" : causa == "fuego" ? "Moriste por las llamas" : "Moriste (" + causa + ")";
+            FinalizarEvacuacion(false);
+        }
+
         ResultadoSimulacro CalcularResultado() => new ResultadoSimulacro
         {
             exito = EvacuacionExitosa,
@@ -263,6 +302,12 @@ namespace FICCT.Core
             desorientadosGuiados = DesorientadosGuiados,
             redirigidos = Redirigidos,
             salidasBloqueadas = new List<string>(_bloqueadas),
+            fuegosIniciados = FuegosIniciados,
+            fuegosApagados = FuegosApagados,
+            puertasCerradasHumo = PuertasCerradasHumo,
+            jugadorMurio = JugadorMurio,
+            causaMuerte = CausaMuerte,
+            motivoFin = MotivoFin,
         };
 
         static void Limpiar(HashSet<Object> s) => s.RemoveWhere(o => o == null);

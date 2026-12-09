@@ -18,7 +18,10 @@
 //   FICCT_Edificio (NavMeshSurface)
 //     Exterior / Nucleo_Vertical / Fachada / Techo / Salidas / PuntoEncuentro
 //     PB, P1..P4  → cada sala es un GameObject "<Piso>_<Sala>" (p.ej. "P2_Aula_23", "PB_Biblioteca")
-//                   con hijos "Mobiliario" (no caminable) y "Destinos" (Transforms vacíos para NPCs).
+//                   con hijos "Mobiliario" (no caminable), "Destinos" (Transforms vacíos para NPCs) y "Limites"
+//                   (vacío cuya escala es el volumen de la sala; lo usa el humo).
+//   Seguridad por piso (grupo "<Piso>_Alarma"): "Sirena_*", "Pulsador_*" y "Extintor_*" (solo geometría; el gameplay
+//   les agrega el comportamiento buscándolos por nombre).
 //   Las puertas son pivotes "Puerta_*" (bisagra) abiertos 90°, con un hijo vacío "Cerrada" cuya rotación es la de
 //   la puerta cerrada (PuertaInteractiva la usa en tiempo de ejecución).
 //
@@ -127,6 +130,11 @@ namespace FICCT.EditorTools
         public static float VolumenSirenaExterior = 0.45f; // la del punto de encuentro, más suave
         public static float RangoLuzEstrobo = 7f;
         public static float IntensidadLuzEstrobo = 4f;
+
+        // --- Extintores (uno junto a la escalera de cada piso; el gameplay los recoge con E) ---
+        public static float AlturaExtintor = 0.45f;        // base del cilindro sobre el piso
+        public static float AltoExtintor = 0.55f;
+        public static float DiametroExtintor = 0.17f;
 
         // --- Agente NavMesh (se escribe en la configuración "Humanoid" del proyecto) ---
         public static float RadioAgente = 0.3f;
@@ -559,6 +567,27 @@ namespace FICCT.EditorTools
             Letrero(g.transform, "Cartel", "ALARMA", superficie + normal * 0.03f + Vector3.up * 0.23f, normal, mSirena, Color.white, 0.26f, 0.09f);
         }
 
+        /// <summary>Extintor (cilindro rojo con cabezal y manguera) colgado de un soporte en la pared.</summary>
+        static void Extintor(Transform padre, string nombre, Vector3 superficiePiso, Vector3 normal)
+        {
+            var g = new GameObject(nombre);
+            g.transform.SetParent(padre, false);
+            float r = DiametroExtintor / 2f;
+            g.transform.SetPositionAndRotation(superficiePiso + normal * (r + 0.03f), Quaternion.LookRotation(normal, Vector3.up));
+            var p0 = g.transform.position;
+            var up = Vector3.up;
+            Cilindro("Cuerpo", g.transform, p0 + up * AlturaExtintor, DiametroExtintor, AltoExtintor, mSirena); // con colisor: se apunta con E
+            Cilindro("Cabezal", g.transform, p0 + up * (AlturaExtintor + AltoExtintor), DiametroExtintor * 0.45f, 0.07f, mOscuro, false);
+            var asa = Caja("Asa", g.transform, p0 + up * (AlturaExtintor + AltoExtintor + 0.09f), V(0.16f, 0.025f, 0.04f), mOscuro, false);
+            asa.transform.localRotation = Quaternion.identity;
+            var mang = Caja("Manguera", g.transform, p0 + up * (AlturaExtintor + AltoExtintor * 0.55f), V(0.025f, AltoExtintor * 0.85f, 0.025f), mOscuro, false);
+            mang.transform.localRotation = Quaternion.identity;
+            mang.transform.localPosition = V(r + 0.02f, mang.transform.localPosition.y, 0f);
+            var sop = Caja("Soporte", g.transform, p0 - normal * (r + 0.015f) + up * (AlturaExtintor + AltoExtintor * 0.6f), V(0.12f, 0.2f, 0.03f), mMetal, false);
+            sop.transform.localRotation = Quaternion.identity;
+            Letrero(g.transform, "Cartel", "EXTINTOR", superficiePiso + normal * 0.02f + up * (AlturaExtintor + AltoExtintor + 0.45f), normal, mSirena, Color.white, 0.4f, 0.12f);
+        }
+
         /// <summary>Corre 'x' hasta que no choque con ningún vano (para no montar cosas sobre una puerta).</summary>
         static float XLibre(List<Hueco> huecos, float x, float margen = 0.6f)
         {
@@ -687,6 +716,11 @@ namespace FICCT.EditorTools
             s.Muebles = Grupo("Mobiliario", s.T);
             NoCaminable(s.Muebles.gameObject);
             s.Destinos = Grupo("Destinos", s.T);
+            // "Limites": volumen de la sala (vacío, sin componentes; su escala = tamaño). Lo usa el humo.
+            var lim = new GameObject("Limites");
+            lim.transform.SetParent(s.T, false);
+            lim.transform.localPosition = V(0f, AltoMuro / 2f, 0f);
+            lim.transform.localScale = V(x1 - x0, AltoMuro, z1 - z0);
             return s;
         }
 
@@ -952,6 +986,7 @@ namespace FICCT.EditorTools
             Sirena(al, "Sirena_PB_Hall", V(XLibre(new List<Hueco> { hSis }, PuertaPrincipalX + 3f), y + AlturaSirena, zHall), Vector3.back, VolumenSirena);
             Sirena(al, "Sirena_PB_Biblioteca", V(PB_FinHallX + T / 2f, y + AlturaSirena, (AnchoPasillo + W) / 2f), Vector3.right, VolumenSirena);
             Pulsador(al, "Pulsador_PB", V(MuroEscX + 1.7f, y + AlturaPulsador, zHall), Vector3.back);
+            Extintor(al, "Extintor_PB", V(MuroEscX + 0.75f, y, zHall), Vector3.back);
         }
 
         // =====================================================================
@@ -1095,6 +1130,7 @@ namespace FICCT.EditorTools
             if (p == PisoAuditorio)
                 Sirena(al, "Sirena_" + np + "_Auditorio", V(LargoNucleo + T / 2f, y + AlturaSirena, (AnchoPasillo + W) / 2f), Vector3.right, VolumenSirena);
             Pulsador(al, "Pulsador_" + np, V(xEsc, y + AlturaPulsador, EscZIni + 1.3f), Vector3.right);
+            Extintor(al, "Extintor_" + np, V(xEsc, y, EscZIni + 3.8f), Vector3.right);
         }
 
         static Hueco ConstruirBalcon(Transform piso, int p)

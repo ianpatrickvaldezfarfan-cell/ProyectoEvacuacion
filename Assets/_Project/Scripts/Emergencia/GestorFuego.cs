@@ -1,0 +1,308 @@
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using FICCT.Core;
+using FICCT.Jugador;
+using UnityEngine;
+using UnityEngine.AI;
+
+namespace FICCT.Emergencia
+{
+    /// <summary>
+    /// Incendio del simulacro (va bajo "Gameplay/Fuego"). Al iniciar la emergencia:
+    ///  1. Empieza un fuego en 'salaOrigen' (P4_Lab_43: cortocircuito en las computadoras).
+    ///  2. Cada fuego pequeño que nadie apaga crece y pasa a grande ('...HastaGrande').
+    ///  3. Cada 'intervaloPropagacion' aparecen fuegos nuevos en los Destinos de las salas y pasillo cercanos,
+    ///     en orden de distancia por el NavMesh desde el origen: el laboratorio, el pasillo de P4, la escalera
+    ///     y luego P3. El frente solo avanza desde fuegos activos (si los apagas, se detiene).
+    ///  4. Aparecen fuegos pequeños sueltos en otros pisos (para usar el extintor).
+    /// También aplica el daño por cercanía al fuego sobre el jugador. Todo se busca por nombre de sala.
+    /// </summary>
+    public class GestorFuego : MonoBehaviour
+    {
+        [Tooltip("Shader de partículas (referencia para que entre en la build). Lo asigna GameplaySetup.")]
+        public Shader shaderParticulas;
+
+        [Header("Origen")]
+        public string salaOrigen = "P4_Lab_43";
+        [Min(0)] public float retrasoOrigen = 0f;
+        [Tooltip("Segundos hasta que el fuego de origen pasa a grande (si nadie lo apaga)")]
+        [Min(1)] public float origenHastaGrande = 25f;
+
+        [Header("Propagación")]
+        [Tooltip("Pisos por los que se propaga, en orden (los fuegos bajan por la escalera)")]
+        public string[] pisosPropagacion = { "P4", "P3" };
+        [Tooltip("Segundos tras la emergencia en que empieza a propagarse")] [Min(0)] public float inicioPropagacion = 30f;
+        [Min(1)] public float intervaloPropagacion = 15f;
+        [Min(1)] public int fuegosPorPropagacion = 2;
+        [Min(0)] public int maxFuegosPropagacion = 20;
+        [Tooltip("Segundos hasta que un fuego nuevo pasa a grande")] [Min(1)] public float hastaGrande = 35f;
+        [Tooltip("Máximo salto (m, por el NavMesh) desde un fuego activo hasta el siguiente")] public float pasoMaximo = 14f;
+        public float separacionMinima = 3f;
+        [Tooltip("Fuegos máximos por aula/oficina/laboratorio")] public int maxFuegosPorSala = 1;
+        [Tooltip("Fuegos máximos por pasillo, hall o vestíbulo")] public int maxFuegosPorPasillo = 4;
+        [Tooltip("En cada paso, este número de fuegos va por la ruta hacia la escalera (el resto, a las salas vecinas)")]
+        [Min(0)] public int fuegosRumboEscalera = 1;
+        [Tooltip("Distancia (m) a la ruta origen→escalera para considerar un punto 'en la ruta'")] public float desvioRuta = 3.5f;
+        [Tooltip("Máximo salto (m, por el NavMesh) al bajar por la escalera a otro piso")] public float saltoEscalera = 26f;
+        [Tooltip("No se encienden fuegos a menos de esta distancia (m) de los tramos de escalera, para no bloquearla")]
+        public float margenEscalera = 2.2f;
+
+        [Header("Fuegos sueltos (en otros pisos, para el extintor)")]
+        public List<string> salasFuegosSueltos = new List<string> { "PB_Centro_Sistemas", "P1_Oficina_CPD", "P2_Decanato" };
+        [Min(0)] public float retrasoSueltos = 6f;
+        public bool sueltosCrecen = false;
+        [Min(1)] public float sueltosHastaGrande = 120f;
+
+        [Header("Daño al jugador")]
+        public float radioDanoGrande = 2.6f;
+        public float danoGrande = 35f;          // por segundo, junto al fuego
+        public float radioDanoPequeno = 0.9f;
+        public float danoPequeno = 12f;
+
+        public List<Fuego> Fuegos { get; } = new List<Fuego>();
+        public Fuego Origen { get; private set; }
+        public int FuegosPropagados { get; private set; }
+        public bool Iniciado { get; private set; }
+
+        class Candidato { public Vector3 pos; public string sala; public float dist; public bool usado, rumbo; }
+        readonly List<Candidato> _candidatos = new List<Candidato>();
+
+        GameManager _gm;
+        SaludJugador _salud;
+        Transform _jugador;
+        int _n;
+
+        void Awake()
+        {
+            if (shaderParticulas != null) EfectosVisuales.ShaderParticulas = shaderParticulas;
+        }
+
+        void Start()
+        {
+            _gm = GameManager.Instance;
+            var j = GameObject.FindGameObjectWithTag("Player");
+            if (j != null) { _jugador = j.transform; _salud = j.GetComponent<SaludJugador>(); }
+            if (_gm == null) { Debug.LogWarning("[GestorFuego] No hay GameManager.", this); return; }
+            _gm.OnEmergenciaIniciada += AlEmpezar;
+            if (_gm.Estado == EstadoSimulacro.Emergencia) AlEmpezar();
+        }
+
+        void OnDestroy()
+        {
+            if (_gm != null) _gm.OnEmergenciaIniciada -= AlEmpezar;
+        }
+
+        void AlEmpezar()
+        {
+            if (Iniciado) return;
+            Iniciado = true;
+            StartCoroutine(Incendio());
+            StartCoroutine(FuegosSueltos());
+        }
+
+        bool EnEmergencia => _gm != null && _gm.Estado == EstadoSimulacro.Emergencia;
+
+        IEnumerator Incendio()
+        {
+            if (retrasoOrigen > 0f) yield return new WaitForSeconds(retrasoOrigen);
+            var destinos = EdificioFICCT.Destinos(salaOrigen);
+            if (destinos.Length == 0) { Debug.LogWarning($"[GestorFuego] Sala de origen '{salaOrigen}' no encontrada.", this); yield break; }
+
+            // Punto de origen: un Destino de la sala (las mesas con computadoras) que esté en el NavMesh.
+            Vector3 origen = destinos[Random.Range(0, destinos.Length)].position;
+            if (NavMesh.SamplePosition(origen, out var hit, 1f, NavMesh.AllAreas)) origen = hit.position;
+            PrepararCandidatos(origen); // antes de que el primer fuego recorte el NavMesh
+
+            Origen = NuevoFuego(origen, salaOrigen, origenHastaGrande, true, true, 0f);
+            Debug.Log($"[GestorFuego] ¡Incendio! Cortocircuito en {salaOrigen}.");
+            _gm?.Avisar($"¡Incendio en {NombreLegible(salaOrigen)}!");
+
+            float espera = Mathf.Max(0f, inicioPropagacion - retrasoOrigen);
+            if (espera > 0f) yield return new WaitForSeconds(espera);
+            while (EnEmergencia && FuegosPropagados < maxFuegosPropagacion)
+            {
+                Propagar();
+                yield return new WaitForSeconds(intervaloPropagacion);
+            }
+        }
+
+        IEnumerator FuegosSueltos()
+        {
+            if (retrasoSueltos > 0f) yield return new WaitForSeconds(retrasoSueltos);
+            foreach (var sala in salasFuegosSueltos)
+            {
+                if (!EnEmergencia) yield break;
+                var d = EdificioFICCT.DestinoAleatorio(sala);
+                if (d == null) { Debug.LogWarning($"[GestorFuego] Sala '{sala}' no encontrada para fuego suelto.", this); continue; }
+                var p = d.position;
+                if (NavMesh.SamplePosition(p, out var hit, 1f, NavMesh.AllAreas)) p = hit.position;
+                NuevoFuego(p, sala, sueltosHastaGrande, false, sueltosCrecen, -1f);
+                yield return new WaitForSeconds(Random.Range(1f, 4f));
+            }
+        }
+
+        void PrepararCandidatos(Vector3 origen)
+        {
+            _candidatos.Clear();
+            var tramos = TramosEscalera();
+            int excluidos = 0;
+            var ruta = new NavMeshPath();
+            foreach (var piso in pisosPropagacion)
+                foreach (var sala in EdificioFICCT.SalasConPrefijo(piso + "_"))
+                {
+                    if (sala.name.Contains("Balcon")) continue;
+                    foreach (var d in EdificioFICCT.Destinos(sala.name))
+                    {
+                        if (!NavMesh.SamplePosition(d.position, out var h, 1f, NavMesh.AllAreas)) continue;
+                        if (JuntoAEscalera(h.position, tramos)) { excluidos++; continue; }
+                        if (!NavMesh.CalculatePath(origen, h.position, NavMesh.AllAreas, ruta) || ruta.status != NavMeshPathStatus.PathComplete) continue;
+                        float l = 0f;
+                        var c = ruta.corners;
+                        for (int i = 1; i < c.Length; i++) l += Vector3.Distance(c[i - 1], c[i]);
+                        _candidatos.Add(new Candidato { pos = h.position, sala = sala.name, dist = l });
+                    }
+                }
+            _candidatos.Sort((a, b) => a.dist.CompareTo(b.dist));
+
+            // Ruta del frente: del origen al hall de la escalera del último piso (baja por la escalera).
+            if (pisosPropagacion.Length < 2) return;
+            string hallDestino = pisosPropagacion[pisosPropagacion.Length - 1] + "_Hall_Escalera";
+            var meta = _candidatos.FirstOrDefault(c => c.sala == hallDestino);
+            if (meta == null) { Debug.LogWarning($"[GestorFuego] Sin ruta hasta {hallDestino}.", this); return; }
+            if (!NavMesh.CalculatePath(origen, meta.pos, NavMesh.AllAreas, ruta)) return;
+            var esquinas = ruta.corners;
+            foreach (var c in _candidatos)
+                c.rumbo = c.dist <= meta.dist + 0.1f && DistanciaARuta(c.pos, esquinas) <= desvioRuta;
+            Debug.Log($"[GestorFuego] {_candidatos.Count} puntos de propagación ({_candidatos.Count(c => c.rumbo)} en la ruta a {hallDestino}, " +
+                      $"{excluidos} descartados junto a la escalera). Primeros: " +
+                      string.Join(", ", _candidatos.Take(10).Select(c => $"{c.sala}({c.dist:0}m{(c.rumbo ? ",R" : "")})")));
+        }
+
+        static float DistanciaARuta(Vector3 p, Vector3[] esquinas)
+        {
+            float min = float.MaxValue;
+            for (int i = 1; i < esquinas.Length; i++)
+            {
+                var a = esquinas[i - 1];
+                var ab = esquinas[i] - a;
+                float t = ab.sqrMagnitude > 1e-6f ? Mathf.Clamp01(Vector3.Dot(p - a, ab) / ab.sqrMagnitude) : 0f;
+                min = Mathf.Min(min, Vector3.Distance(p, a + ab * t));
+            }
+            return esquinas.Length == 1 ? Vector3.Distance(p, esquinas[0]) : min;
+        }
+
+        /// <summary>Límites de cada tramo de escalera (grupos "Escalera_*"), para no encender fuegos que la bloqueen.</summary>
+        static List<Bounds> TramosEscalera()
+        {
+            var lista = new List<Bounds>();
+            var raiz = GameObject.Find("Escalera");
+            if (raiz == null) return lista;
+            foreach (Transform g in raiz.transform)
+            {
+                bool hay = false;
+                var b = new Bounds();
+                foreach (var col in g.GetComponentsInChildren<Collider>())
+                {
+                    if (!hay) { b = col.bounds; hay = true; }
+                    else b.Encapsulate(col.bounds);
+                }
+                if (hay) lista.Add(b);
+            }
+            return lista;
+        }
+
+        bool JuntoAEscalera(Vector3 p, List<Bounds> tramos)
+        {
+            foreach (var b in tramos)
+            {
+                if (p.y < b.min.y - 0.6f || p.y > b.max.y + 0.6f) continue;
+                float dx = Mathf.Max(b.min.x - p.x, 0f, p.x - b.max.x);
+                float dz = Mathf.Max(b.min.z - p.z, 0f, p.z - b.max.z);
+                if (dx * dx + dz * dz < margenEscalera * margenEscalera) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Un paso de propagación: enciende hasta 'fuegosPorPropagacion' fuegos nuevos junto al frente activo.</summary>
+        public int Propagar()
+        {
+            // Primero avanza por la ruta hacia la escalera; luego se extiende a las salas vecinas.
+            int creados = Encender(Mathf.Min(fuegosRumboEscalera, fuegosPorPropagacion), true, 1f);
+            creados += Encender(fuegosPorPropagacion - creados, false, 1f);
+            // Si el frente quedó atascado (p. ej. el origen está lejos de la puerta), se permite un salto mayor.
+            if (creados == 0) creados = Encender(1, false, 1.6f);
+            return creados;
+        }
+
+        int Encender(int cuantos, bool soloRumbo, float factorPaso)
+        {
+            int creados = 0;
+            foreach (var c in _candidatos)
+            {
+                if (creados >= cuantos || FuegosPropagados >= maxFuegosPropagacion) break;
+                if (c.usado || (soloRumbo && !c.rumbo)) continue;
+                if (Fuegos.Any(f => (f.transform.position - c.pos).sqrMagnitude < separacionMinima * separacionMinima)
+                    || Fuegos.Count(f => f.sala == c.sala) >= MaxEn(c.sala))
+                {
+                    c.usado = true;
+                    continue;
+                }
+                // Solo avanza desde un fuego activo que propaga y está cerca (en el frente).
+                if (!Fuegos.Any(f => !f.Apagado && f.propaga && Alcanza(f, c, factorPaso))) continue;
+                c.usado = true;
+                NuevoFuego(c.pos, c.sala, hastaGrande, true, true, c.dist);
+                FuegosPropagados++;
+                creados++;
+            }
+            return creados;
+        }
+
+        bool Alcanza(Fuego f, Candidato c, float factorPaso)
+        {
+            var fp = f.transform.position;
+            // Bajar por la escalera a otro piso es un salto más largo (no se encienden fuegos en los tramos).
+            float paso = c.dist - f.distanciaOrigen;
+            if (Mathf.Abs(fp.y - c.pos.y) > 1.5f)
+                return paso >= 0f && paso <= saltoEscalera && Vector3.Distance(fp, c.pos) <= saltoEscalera; // nunca a través de la losa
+            float max = pasoMaximo * factorPaso;
+            return paso <= max && Vector3.Distance(fp, c.pos) <= max + 3f;
+        }
+
+        Fuego NuevoFuego(Vector3 pos, string sala, float hastaGrande, bool propaga, bool crece, float dist)
+        {
+            var f = Fuego.Crear(pos, transform, $"Fuego_{++_n:00}_{sala}", sala, hastaGrande, propaga, crece);
+            f.distanciaOrigen = dist;
+            Fuegos.Add(f);
+            return f;
+        }
+
+        void Update()
+        {
+            if (!EnEmergencia || _salud == null || _salud.Muerto || _jugador == null) return;
+            // Daño por cercanía (mismo piso).
+            float dps = 0f;
+            var pj = _jugador.position;
+            foreach (var f in Fuego.Activos)
+            {
+                var p = f.transform.position;
+                if (Mathf.Abs(pj.y - p.y) > 2f) continue;
+                float d = new Vector2(pj.x - p.x, pj.z - p.z).magnitude;
+                float radio = f.EsGrande ? radioDanoGrande : Mathf.Max(radioDanoPequeno, f.Radio + 0.4f);
+                if (d >= radio) continue;
+                float k = 1f - d / radio;
+                dps += (f.EsGrande ? danoGrande : danoPequeno) * (0.25f + 0.75f * k);
+            }
+            if (dps > 0f) _salud.Danar(dps * Time.deltaTime, "fuego");
+        }
+
+        int MaxEn(string sala) =>
+            sala.Contains("Pasillo") || sala.Contains("Hall") || sala.Contains("Vestibulo") ? maxFuegosPorPasillo : maxFuegosPorSala;
+
+        static string NombreLegible(string sala)
+        {
+            var s = sala.Replace('_', ' ');
+            return s.Replace("Lab ", "Laboratorio ");
+        }
+    }
+}

@@ -38,6 +38,8 @@ namespace FICCT.Jugador
         [Range(10f, 89f)] public float limitePitch = 85f;
 
         public bool ControlHabilitado { get; set; } = true;
+        /// <summary>Cuerpo inerte (muerto): ignora toda entrada, no se agacha ni toca la cámara; solo cae por gravedad.</summary>
+        public bool Inerte { get; set; }
         public bool Agachado { get; private set; }
         public bool Corriendo { get; private set; }
         public bool EnSuelo => _cc != null && _cc.isGrounded;
@@ -115,7 +117,7 @@ namespace FICCT.Jugador
         {
             ManejarCursor();
             if (ControlHabilitado && Cursor.lockState == CursorLockMode.Locked) Mirar();
-            Agacharse(Time.deltaTime);
+            if (!Inerte) Agacharse(Time.deltaTime);
             Mover(Time.deltaTime);
         }
 
@@ -203,9 +205,9 @@ namespace FICCT.Jugador
         // ------------------------------------------------------------------ mover
         void Mover(float dt)
         {
-            Vector2 entrada = _usarExterna ? _extMover : (ControlHabilitado ? _mover.ReadValue<Vector2>() : Vector2.zero);
+            Vector2 entrada = Inerte ? Vector2.zero : _usarExterna ? _extMover : (ControlHabilitado ? _mover.ReadValue<Vector2>() : Vector2.zero);
             entrada = Vector2.ClampMagnitude(entrada, 1f);
-            bool correr = _usarExterna ? _extCorrer : (ControlHabilitado && _correr.IsPressed());
+            bool correr = !Inerte && (_usarExterna ? _extCorrer : (ControlHabilitado && _correr.IsPressed()));
             Corriendo = correr && !Agachado && entrada.y > 0.1f;
 
             float vel = Agachado ? velocidadAgachado : (Corriendo ? velocidadCorrer : velocidadCaminar);

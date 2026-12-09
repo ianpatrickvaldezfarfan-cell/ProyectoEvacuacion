@@ -73,6 +73,23 @@ namespace FICCT.EditorTools
             if (t.Find("RutaBloqueada") == null)
                 Hijo(t, "RutaBloqueada").AddComponent<BloqueoSalida>();
 
+            // Fuego (origen en P4_Lab_43 + propagación), humo y extintores.
+            var fuego = t.Find("Fuego");
+            if (fuego == null) fuego = Hijo(t, "Fuego").transform;
+            var gf = fuego.GetComponent<GestorFuego>();
+            if (gf == null) gf = fuego.gameObject.AddComponent<GestorFuego>();
+            if (gf.shaderParticulas == null) gf.shaderParticulas = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+            if (t.Find("Humo") == null) Hijo(t, "Humo").AddComponent<GestorHumo>();
+            if (t.Find("Extintores") == null) Hijo(t, "Extintores").AddComponent<SistemaExtintores>();
+
+            // Componentes del jugador que se agregaron después (vida, extintor en la mano).
+            var jug = t.Find("Jugador");
+            if (jug != null)
+            {
+                if (jug.GetComponent<SaludJugador>() == null) Undo.AddComponent<SaludJugador>(jug.gameObject);
+                if (jug.GetComponent<ExtintorJugador>() == null) Undo.AddComponent<ExtintorJugador>(jug.gameObject);
+            }
+
             // La cámara del jugador sustituye a la "Main Camera" por defecto de la escena.
             foreach (var g in esc.GetRootGameObjects())
                 if (g != raiz && g.name == "Main Camera" && g.GetComponent<Camera>() != null && g.transform.childCount == 0)

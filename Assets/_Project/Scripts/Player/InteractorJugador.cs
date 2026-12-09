@@ -11,10 +11,13 @@ namespace FICCT.Jugador
     public class InteractorJugador : MonoBehaviour
     {
         public float distancia = 2.5f;
+        [Tooltip("Hasta dónde se muestran avisos de la mira (p. ej. fuego demasiado grande)")] public float distanciaAviso = 8f;
         public LayerMask capas = ~0;
 
         public IInteractable Actual { get; private set; }
         public string TextoActual => Actual != null ? "E - " + Actual.TextoInteraccion : null;
+        /// <summary>Aviso de lo que hay en la mira (IAvisoMira), sin acción con E. Null si nada.</summary>
+        public string AvisoActual { get; private set; }
 
         JugadorFPS _jugador;
         readonly RaycastHit[] _hits = new RaycastHit[16];
@@ -37,17 +40,28 @@ namespace FICCT.Jugador
             if (cam == null) return null;
             // Todos los impactos ordenados: se ignora el propio jugador (al mirar muy abajo el rayo toca su
             // CharacterController) y los triggers que no son interactuables; un sólido no interactuable tapa.
-            int n = Physics.RaycastNonAlloc(cam.position, cam.forward, _hits, distancia, capas, QueryTriggerInteraction.Collide);
+            AvisoActual = null;
+            IInteractable encontrado = null;
+            int n = Physics.RaycastNonAlloc(cam.position, cam.forward, _hits, Mathf.Max(distancia, distanciaAviso), capas, QueryTriggerInteraction.Collide);
             System.Array.Sort(_hits, 0, n, ComparadorDistancia);
             for (int k = 0; k < n; k++)
             {
                 var col = _hits[k].collider;
                 if (col.transform.IsChildOf(transform)) continue;
-                var i = col.GetComponentInParent<IInteractable>();
-                if (i != null && i.PuedeInteractuar) return i;
-                if (!col.isTrigger) return null;
+                if (AvisoActual == null)
+                {
+                    var a = col.GetComponentInParent<IAvisoMira>();
+                    var texto = a?.TextoAviso;
+                    if (!string.IsNullOrEmpty(texto)) AvisoActual = texto;
+                }
+                if (encontrado == null && _hits[k].distance <= distancia)
+                {
+                    var i = col.GetComponentInParent<IInteractable>();
+                    if (i != null && i.PuedeInteractuar) encontrado = i;
+                }
+                if (!col.isTrigger) break; // un sólido tapa lo que hay detrás
             }
-            return null;
+            return encontrado;
         }
     }
 }
