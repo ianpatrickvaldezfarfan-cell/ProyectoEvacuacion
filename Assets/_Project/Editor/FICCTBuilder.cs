@@ -19,7 +19,13 @@
 //     Exterior / Nucleo_Vertical / Fachada / Techo / Salidas / PuntoEncuentro
 //     PB, P1..P4  → cada sala es un GameObject "<Piso>_<Sala>" (p.ej. "P2_Aula_23", "PB_Biblioteca")
 //                   con hijos "Mobiliario" (no caminable) y "Destinos" (Transforms vacíos para NPCs).
-//   Las puertas son pivotes "Puerta_*" (bisagra) abiertos 90°; para cerrarlas basta rotar el pivote en Y.
+//   Las puertas son pivotes "Puerta_*" (bisagra) abiertos 90°, con un hijo vacío "Cerrada" cuya rotación es la de
+//   la puerta cerrada (PuertaInteractiva la usa en tiempo de ejecución).
+//
+// REGLA IMPORTANTE: el builder SOLO borra y regenera el objeto raíz "FICCT_Edificio" (y su NavMesh). Nada más de la
+// escena se toca. Todo lo de gameplay (jugador, GameManager, alarma, NPCs, fuegos...) va bajo la raíz "Gameplay" y
+// localiza las salas por nombre en tiempo de ejecución (FICCT.Core.EdificioFICCT), nunca con referencias del Inspector
+// a objetos de dentro de FICCT_Edificio. No agregues nada a mano dentro de FICCT_Edificio: se pierde al regenerar.
 
 using System.Collections.Generic;
 using System.IO;
@@ -252,14 +258,27 @@ namespace FICCT.EditorTools
         public static void Construir()
         {
             var escena = AbrirOCrearEscena(out bool nueva);
-            var viejo = escena.GetRootGameObjects().FirstOrDefault(g => g.name == NombreRaiz);
-            if (viejo != null) Object.DestroyImmediate(viejo);
+
+            // Solo se reemplaza la raíz del edificio; se conserva su posición en la jerarquía.
+            int indice = -1;
+            foreach (var viejo in escena.GetRootGameObjects().Where(g => g.name == NombreRaiz).ToList())
+            {
+                var ajenos = viejo.GetComponentsInChildren<MonoBehaviour>(true)
+                    .Where(c => c != null && !(c is NavMeshSurface) && !(c is NavMeshModifier))
+                    .Select(c => c.GetType().Name + " en '" + c.name + "'").Distinct().ToList();
+                if (ajenos.Count > 0)
+                    Debug.LogWarning("[FICCT] Se descartan componentes añadidos a mano dentro de " + NombreRaiz +
+                                     " (deben ir bajo 'Gameplay'): " + string.Join(", ", ajenos));
+                if (indice < 0) indice = viejo.transform.GetSiblingIndex();
+                Object.DestroyImmediate(viejo);
+            }
 
             CrearMateriales();
             ConfigurarAgente();
 
             var raiz = new GameObject(NombreRaiz);
             SceneManager.MoveGameObjectToScene(raiz, escena);
+            if (indice >= 0) raiz.transform.SetSiblingIndex(indice);
 
             var nucleo = Grupo("Nucleo_Vertical", raiz.transform);
             ConstruirEscalera(nucleo);
@@ -542,14 +561,21 @@ namespace FICCT.EditorTools
             return r;
         }
 
-        /// <summary>Hoja de puerta con pivote en la bisagra, abierta 90° hacia 'haciaDentro'.
-        /// Cerrada = rotación Y que alinea +X local con la dirección del muro.</summary>
-        static void HojaPuerta(Transform padre, string nombre, Vector3 bisagra, Vector3 haciaDentro, float ancho, Material m)
+        static float Yaw(Vector3 dir) => -Mathf.Atan2(dir.z, dir.x) * Mathf.Rad2Deg; // yaw que lleva +X local a 'dir'
+
+        /// <summary>Hoja de puerta con pivote en la bisagra, abierta 90° hacia 'haciaDentro'. 'dirCerrada' es hacia dónde
+        /// se extiende la hoja cerrada desde la bisagra (a lo largo del vano); por defecto +X o +Z según el muro.</summary>
+        static void HojaPuerta(Transform padre, string nombre, Vector3 bisagra, Vector3 haciaDentro, float ancho, Material m,
+            Vector3? dirCerrada = null)
         {
             var piv = new GameObject(nombre);
             piv.transform.SetParent(padre, false);
             piv.transform.position = bisagra;
-            piv.transform.rotation = Quaternion.Euler(0f, -Mathf.Atan2(haciaDentro.z, haciaDentro.x) * Mathf.Rad2Deg, 0f);
+            piv.transform.rotation = Quaternion.Euler(0f, Yaw(haciaDentro), 0f);
+            Vector3 dc = dirCerrada ?? (Mathf.Abs(haciaDentro.z) > 0.5f ? Vector3.right : Vector3.forward);
+            var cerrada = new GameObject("Cerrada");
+            cerrada.transform.SetParent(piv.transform, false);
+            cerrada.transform.rotation = Quaternion.Euler(0f, Yaw(dc), 0f);
             var hoja = Caja("Hoja", piv.transform, bisagra, V(ancho - 0.04f, AltoPuerta - 0.02f, 0.05f), m);
             hoja.transform.localPosition = V(ancho / 2f, AltoPuerta / 2f, 0f);
             hoja.transform.localRotation = Quaternion.identity;
@@ -826,7 +852,7 @@ namespace FICCT.EditorTools
             var salidas = Grupo("PB_Puertas_Salida", piso);
             float mitad = AnchoPuertaPrincipal / 2f;
             HojaPuerta(salidas, "Puerta_Principal_Izq", V(PuertaPrincipalX - mitad, y, T / 2f), V(0, 0, -1), mitad, mVidrio);
-            HojaPuerta(salidas, "Puerta_Principal_Der", V(PuertaPrincipalX + mitad, y, T / 2f), V(0, 0, -1), mitad, mVidrio);
+            HojaPuerta(salidas, "Puerta_Principal_Der", V(PuertaPrincipalX + mitad, y, T / 2f), V(0, 0, -1), mitad, mVidrio, Vector3.left);
             HojaPuerta(salidas, "Puerta_Emergencia", V(xEmerg - AnchoPuertaEmergencia / 2f, y, W - T / 2f), V(0, 0, 1), AnchoPuertaEmergencia, mRojo);
 
             // Señales de salida: puerta principal, salida de emergencia, hall y pasillo

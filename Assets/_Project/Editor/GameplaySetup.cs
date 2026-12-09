@@ -1,0 +1,122 @@
+// GameplaySetup.cs — Crea (o completa, sin sobrescribir) la raíz "Gameplay" de la escena FICCT y registra la escena
+// en Build Settings como escena 0. Es independiente de FICCTBuilder: regenerar el edificio no toca "Gameplay".
+//
+// Menú: FICCT > Crear o completar Gameplay
+using System.Linq;
+using FICCT.Core;
+using FICCT.Interaccion;
+using FICCT.Jugador;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace FICCT.EditorTools
+{
+    public static class GameplaySetup
+    {
+        public const string NombreRaiz = "Gameplay";
+
+        // Punto de aparición del jugador: hall de entrada de la PB, mirando hacia escaleras/ascensores.
+        public static float SpawnX = 14f;
+        public static float SpawnZ = 5f;
+        public static float SpawnYaw = -90f;
+
+        [MenuItem("FICCT/Crear o completar Gameplay")]
+        public static void CrearDesdeMenu()
+        {
+            var esc = SceneManager.GetActiveScene();
+            if (esc.path != FICCTBuilder.RutaEscena &&
+                !EditorUtility.DisplayDialog("FICCT", "La escena activa no es " + FICCTBuilder.RutaEscena + ". ¿Crear Gameplay aquí de todos modos?", "Sí", "Cancelar"))
+                return;
+            Crear(esc);
+            EditorSceneManager.SaveScene(esc);
+        }
+
+        /// <summary>Idempotente: solo crea lo que falta. Devuelve la raíz.</summary>
+        public static GameObject Crear(Scene esc)
+        {
+            var raiz = esc.GetRootGameObjects().FirstOrDefault(g => g.name == NombreRaiz);
+            if (raiz == null)
+            {
+                raiz = new GameObject(NombreRaiz);
+                SceneManager.MoveGameObjectToScene(raiz, esc);
+                Undo.RegisterCreatedObjectUndo(raiz, "Crear Gameplay");
+            }
+            var t = raiz.transform;
+
+            if (t.Find("GameManager") == null)
+            {
+                var gm = Hijo(t, "GameManager");
+                gm.AddComponent<GameManager>();
+            }
+
+            if (t.Find("Alarma") == null)
+            {
+                var al = Hijo(t, "Alarma");
+                al.AddComponent<AudioSource>();
+                al.AddComponent<Alarma>();
+            }
+
+            if (t.Find("Puertas") == null)
+                Hijo(t, "Puertas").AddComponent<PuertasEdificio>();
+
+            if (t.Find("Jugador") == null) CrearJugador(t);
+
+            // La cámara del jugador sustituye a la "Main Camera" por defecto de la escena.
+            foreach (var g in esc.GetRootGameObjects())
+                if (g != raiz && g.name == "Main Camera" && g.GetComponent<Camera>() != null && g.transform.childCount == 0)
+                    Undo.DestroyObjectImmediate(g);
+
+            AsegurarEnBuildSettings(FICCTBuilder.RutaEscena);
+            EditorSceneManager.MarkSceneDirty(esc);
+            return raiz;
+        }
+
+        static GameObject Hijo(Transform padre, string nombre)
+        {
+            var go = new GameObject(nombre);
+            go.transform.SetParent(padre, false);
+            Undo.RegisterCreatedObjectUndo(go, "Crear " + nombre);
+            return go;
+        }
+
+        static void CrearJugador(Transform padre)
+        {
+            var j = Hijo(padre, "Jugador");
+            j.tag = "Player";
+            j.transform.SetPositionAndRotation(new Vector3(SpawnX, FICCTBuilder.ElevacionPB + 0.02f, SpawnZ), Quaternion.Euler(0f, SpawnYaw, 0f));
+
+            var cc = j.AddComponent<CharacterController>();
+            cc.height = 1.8f;
+            cc.radius = 0.3f;
+            cc.center = new Vector3(0f, 0.9f, 0f);
+            cc.stepOffset = 0.4f;
+            cc.slopeLimit = 45f;
+            cc.skinWidth = 0.03f;
+            cc.minMoveDistance = 0f;
+
+            var camGo = new GameObject("Camara");
+            camGo.transform.SetParent(j.transform, false);
+            camGo.transform.localPosition = new Vector3(0f, 1.68f, 0f);
+            camGo.tag = "MainCamera";
+            var cam = camGo.AddComponent<Camera>();
+            cam.nearClipPlane = 0.05f;
+            cam.farClipPlane = 400f;
+            cam.fieldOfView = 70f;
+            camGo.AddComponent<AudioListener>();
+
+            var fps = j.AddComponent<JugadorFPS>();
+            fps.camara = camGo.transform;
+            j.AddComponent<InteractorJugador>();
+            j.AddComponent<HUDJugador>();
+        }
+
+        public static void AsegurarEnBuildSettings(string ruta)
+        {
+            var lista = EditorBuildSettings.scenes.Where(s => s.path != ruta).ToList();
+            lista.Insert(0, new EditorBuildSettingsScene(ruta, true));
+            EditorBuildSettings.scenes = lista.ToArray();
+        }
+    }
+}
