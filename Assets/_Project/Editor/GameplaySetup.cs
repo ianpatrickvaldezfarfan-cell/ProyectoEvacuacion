@@ -12,6 +12,8 @@ using FICCT.NPC;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 
 namespace FICCT.EditorTools
@@ -82,6 +84,11 @@ namespace FICCT.EditorTools
             if (t.Find("Humo") == null) Hijo(t, "Humo").AddComponent<GestorHumo>();
             if (t.Find("Extintores") == null) Hijo(t, "Extintores").AddComponent<SistemaExtintores>();
 
+            // Señalización (Shader Graph SenalSalida) e iluminación normal / de emergencia.
+            if (t.Find("Senalizacion") == null) Hijo(t, "Senalizacion").AddComponent<SistemaSenalizacion>();
+            if (t.Find("Iluminacion") == null) Hijo(t, "Iluminacion").AddComponent<SistemaIluminacion>();
+            AsegurarPostProceso(t);
+
             // Componentes del jugador que se agregaron después (vida, extintor en la mano).
             var jug = t.Find("Jugador");
             if (jug != null)
@@ -98,6 +105,45 @@ namespace FICCT.EditorTools
             AsegurarEnBuildSettings(FICCTBuilder.RutaEscena);
             EditorSceneManager.MarkSceneDirty(esc);
             return raiz;
+        }
+
+        public const string RutaPerfilPostProceso = "Assets/_Project/Settings/PostProceso_FICCT.asset";
+
+        /// <summary>Volumen global con Bloom (para que brillen las señales y luces emisivas) y post-proceso en la cámara.</summary>
+        static void AsegurarPostProceso(Transform t)
+        {
+            var perfil = AssetDatabase.LoadAssetAtPath<VolumeProfile>(RutaPerfilPostProceso);
+            if (perfil == null)
+            {
+                if (!AssetDatabase.IsValidFolder("Assets/_Project/Settings")) AssetDatabase.CreateFolder("Assets/_Project", "Settings");
+                perfil = ScriptableObject.CreateInstance<VolumeProfile>();
+                AssetDatabase.CreateAsset(perfil, RutaPerfilPostProceso);
+            }
+            if (!perfil.TryGet<Bloom>(out var bloom))
+            {
+                bloom = perfil.Add<Bloom>(true);
+                bloom.threshold.Override(1.0f);
+                bloom.intensity.Override(0.8f);
+                bloom.scatter.Override(0.65f);
+                AssetDatabase.AddObjectToAsset(bloom, perfil);
+                EditorUtility.SetDirty(perfil);
+                AssetDatabase.SaveAssets();
+            }
+            var pp = t.Find("PostProceso");
+            if (pp == null) pp = Hijo(t, "PostProceso").transform;
+            var vol = pp.GetComponent<Volume>();
+            if (vol == null) vol = pp.gameObject.AddComponent<Volume>();
+            vol.isGlobal = true;
+            vol.sharedProfile = perfil;
+
+            var cam = t.Find("Jugador/Camara");
+            var c = cam != null ? cam.GetComponent<Camera>() : null;
+            if (c != null)
+            {
+                var datos = c.GetUniversalAdditionalCameraData();
+                datos.renderPostProcessing = true;
+                EditorUtility.SetDirty(datos);
+            }
         }
 
         static GameObject Hijo(Transform padre, string nombre)

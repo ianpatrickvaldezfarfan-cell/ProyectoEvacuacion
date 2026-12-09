@@ -24,6 +24,10 @@
 //   les agrega el comportamiento buscándolos por nombre).
 //   Las puertas son pivotes "Puerta_*" (bisagra) abiertos 90°, con un hijo vacío "Cerrada" cuya rotación es la de
 //   la puerta cerrada (PuertaInteractiva la usa en tiempo de ejecución).
+//   Señales "Senal_Salida_*": carcasa + "Panel" (quad) con el material del Shader Graph SenalSalida (textura generada
+//   por GeneradorSenales). Iluminación: cada sala interior tiene un hijo "Iluminacion" con luminarias "Lampara_*"
+//   (renderer "Tubo" emisivo) y focos "Luz_Techo_*" (Spot hacia abajo); las luces de emergencia "LuzEmergencia_*"
+//   (hijos "Luz" apagada y "Lente") van en pasillos, halls, escalera y salidas. Las enciende/apaga el gameplay.
 //
 // REGLA IMPORTANTE: el builder SOLO borra y regenera el objeto raíz "FICCT_Edificio" (y su NavMesh). Nada más de la
 // escena se toca. Todo lo de gameplay (jugador, GameManager, alarma, NPCs, fuegos...) va bajo la raíz "Gameplay" y
@@ -172,7 +176,7 @@ namespace FICCT.EditorTools
         static Material mMuro, mMuroGris, mPiso, mPuerta, mAscensor, mFachada, mCoral, mLadrillo, mPasto, mJardin,
             mConcreto, mAsfalto, mMadera, mPlastico, mOscuro, mPizarra, mPantalla, mCortina, mVidrio, mRojo,
             mSalida, mEscalera, mMetal, mAzulejo, mTronco, mFollaje, mLinea, mZonaEncuentro, mTela,
-            mSirena, mLenteSirena, mPalanca;
+            mSirena, mLenteSirena, mPalanca, mFluorescente, mLuminaria, mLuzEmergenciaCaja, mLuzEmergenciaLente;
 
         static Material Mat(string nombre, Color c, float metal = 0f, float suavidad = 0.3f, bool transparente = false, Color? emision = null)
         {
@@ -252,6 +256,11 @@ namespace FICCT.EditorTools
             mSirena = Mat("Sirena_Caja", new Color(0.78f, 0.06f, 0.05f), 0.1f, 0.5f);
             mLenteSirena = Mat("Sirena_Lente", new Color(0.95f, 0.85f, 0.85f), 0f, 0.9f, false, Color.black); // emisión la anima el runtime
             mPalanca = Mat("Pulsador_Palanca", new Color(0.95f, 0.95f, 0.92f));
+            mFluorescente = Mat("Luz_Fluorescente", new Color(0.95f, 0.96f, 0.95f), 0f, 0.6f, false, new Color(1.6f, 1.6f, 1.5f));
+            mLuminaria = Mat("Luminaria_Carcasa", new Color(0.86f, 0.87f, 0.88f), 0.3f, 0.5f);
+            mLuzEmergenciaCaja = Mat("LuzEmergencia_Caja", new Color(0.93f, 0.93f, 0.90f));
+            mLuzEmergenciaLente = Mat("LuzEmergencia_Lente", new Color(0.95f, 0.92f, 0.80f), 0f, 0.9f, false, Color.black); // la emisión la pone el runtime
+            CrearMaterialesSenales();
         }
 
         // =====================================================================
@@ -298,6 +307,7 @@ namespace FICCT.EditorTools
 
             CrearMateriales();
             ConfigurarAgente();
+            _salas.Clear();
 
             var raiz = new GameObject(NombreRaiz);
             SceneManager.MoveGameObjectToScene(raiz, escena);
@@ -312,6 +322,7 @@ namespace FICCT.EditorTools
             ConstruirTecho(raiz.transform);
             ConstruirFachada(raiz.transform);
             ConstruirExterior(raiz.transform);
+            ConstruirIluminacion(raiz.transform);
 
             if (nueva) EncuadrarCamara(escena);
 
@@ -595,8 +606,190 @@ namespace FICCT.EditorTools
             return x;
         }
 
-        static void SenalSalida(Transform padre, string nombre, string texto, Vector3 pos, Vector3 haciaLector)
-            => Letrero(padre, nombre, texto, pos, haciaLector, mSalida, Color.white, 1.1f, 0.32f);
+        // ---------------------------------------------------------------------
+        //  Señales de SALIDA (Shader Graph). El estado (normal / emergencia / bloqueada) lo cambia el gameplay
+        //  (FICCT.Emergencia.SenalSalida) con un MaterialPropertyBlock sobre el renderer "Panel".
+        // ---------------------------------------------------------------------
+        public static float AnchoSenal = 1.2f, AltoSenal = 0.3f;
+
+        static readonly GeneradorSenales.Variante[] VariantesSenal =
+        {
+            new GeneradorSenales.Variante("Salida_Abajo", GeneradorSenales.Flecha.Abajo, ("SALIDA", 1f)),
+            new GeneradorSenales.Variante("Salida_Arriba", GeneradorSenales.Flecha.Arriba, ("SALIDA", 1f)),
+            new GeneradorSenales.Variante("Emergencia_Abajo", GeneradorSenales.Flecha.Abajo, ("SALIDA DE", 1f), ("EMERGENCIA", 1f)),
+            new GeneradorSenales.Variante("Emergencia_Arriba", GeneradorSenales.Flecha.Arriba, ("SALIDA DE", 1f), ("EMERGENCIA", 1f)),
+            new GeneradorSenales.Variante("Escalera_Izquierda", GeneradorSenales.Flecha.Izquierda, ("SALIDA", 1f), ("ESCALERA", 0.62f)),
+        };
+        static Dictionary<string, Material> _matSenal;
+
+        static void CrearMaterialesSenales()
+        {
+            _matSenal = new Dictionary<string, Material>();
+            foreach (var v in VariantesSenal)
+                _matSenal[v.Nombre] = GeneradorSenales.Material(v, CarpetaMateriales) ?? mSalida;
+        }
+
+        /// <summary>Señal luminosa de SALIDA: carcasa blanca + panel (quad) con la textura de la variante.
+        /// 'pos' = punto del muro (o del aire, si cuelga) donde va la señal; 'haciaLector' = hacia dónde mira.</summary>
+        static void SenalSalida(Transform padre, string nombre, string variante, Vector3 pos, Vector3 haciaLector)
+        {
+            var n = haciaLector.normalized;
+            var g = new GameObject(nombre);
+            g.transform.SetParent(padre, false);
+            g.transform.SetPositionAndRotation(pos + n * 0.045f, Quaternion.LookRotation(-n, Vector3.up));
+            var carcasa = Caja("Carcasa", g.transform, g.transform.position, V(AnchoSenal + 0.05f, AltoSenal + 0.05f, 0.05f), mPalanca, false);
+            carcasa.transform.localRotation = Quaternion.identity;
+            carcasa.transform.localPosition = V(0f, 0f, 0.026f);
+            var panel = GameObject.CreatePrimitive(PrimitiveType.Quad); // mira hacia -Z local (hacia el lector)
+            panel.name = "Panel";
+            Object.DestroyImmediate(panel.GetComponent<Collider>());
+            panel.transform.SetParent(g.transform, false);
+            panel.transform.localPosition = V(0f, 0f, -0.001f);
+            panel.transform.localScale = V(AnchoSenal, AltoSenal, 1f);
+            var r = panel.GetComponent<MeshRenderer>();
+            r.sharedMaterial = _matSenal.TryGetValue(variante, out var m) ? m : mSalida;
+            r.shadowCastingMode = ShadowCastingMode.Off;
+        }
+
+        // ---------------------------------------------------------------------
+        //  Iluminación: luminarias fluorescentes (emisivas) + pocos focos reales; luces de emergencia apagadas.
+        //  Las luces en tiempo real se limitan: un foco por cada ~2 radios de cobertura del pasillo o sala.
+        // ---------------------------------------------------------------------
+        public static float SeparacionLuminarias = 3.2f;
+        public static float IntensidadLuzTecho = 2.2f;
+        public static Color ColorLuzTecho = new Color(1f, 0.97f, 0.92f);
+        public static float IntensidadLuzEmergencia = 1.3f;
+        public static Color ColorEmergenciaBlanca = new Color(1f, 0.97f, 0.88f);
+        public static Color ColorEmergenciaNaranja = new Color(1f, 0.58f, 0.22f);
+        public static float SeparacionLucesEmergencia = 12f;
+
+        static readonly List<Sala> _salas = new List<Sala>();
+
+        static bool EsInterior(Sala s) =>
+            System.Text.RegularExpressions.Regex.IsMatch(s.Nombre, @"^(PB|P\d+)_") && !s.Nombre.Contains("Balcon") && !s.Nombre.Contains("Zona_Asientos");
+
+        /// <summary>Sobre el hueco de la escalera o los ascensores no se cuelgan luminarias.</summary>
+        static bool EnNucleo(float x, float z) =>
+            (x < MuroEscX + 0.6f && z > EscZIni - 0.6f) || (x < T + CantidadAscensores * AnchoAscensor + 0.4f && z < T + FondoAscensor + 0.4f);
+
+        static void ConstruirIluminacion(Transform raiz)
+        {
+            int focos = 0, luminarias = 0, emergencia = 0;
+            foreach (var s in _salas.Where(EsInterior))
+            {
+                var g = Grupo("Iluminacion", s.T);
+                float yTecho = s.Y + AltoMuro;
+                bool largoX = s.Ancho >= s.Fondo;
+                bool nucleo = s.Nombre.EndsWith("_Hall_Escalera");
+
+                // Luminarias (solo emisión: baratas)
+                int nx = Mathf.Max(1, Mathf.RoundToInt((s.Ancho - 0.8f) / SeparacionLuminarias));
+                int nz = Mathf.Max(1, Mathf.RoundToInt((s.Fondo - 0.8f) / SeparacionLuminarias));
+                for (int i = 0; i < nx; i++)
+                    for (int j = 0; j < nz; j++)
+                    {
+                        float x = s.X0 + s.Ancho * (i + 0.5f) / nx, z = s.Z0 + s.Fondo * (j + 0.5f) / nz;
+                        if (nucleo && EnNucleo(x, z)) continue;
+                        Luminaria(g, "Lampara_" + (++luminarias).ToString("000"), V(x, yTecho, z), largoX);
+                    }
+
+                // Focos reales (Spot hacia abajo, sin sombras): cobertura ≈ radio en el piso
+                float corto = Mathf.Min(s.Ancho, s.Fondo), largo = Mathf.Max(s.Ancho, s.Fondo);
+                float rango = Mathf.Clamp(corto * 0.5f + 3.5f, 5f, 7.5f);
+                float altura = AltoMuro - 0.15f;
+                float radioPiso = Mathf.Sqrt(Mathf.Max(1f, rango * rango - altura * altura));
+                int nf = Mathf.Clamp(Mathf.CeilToInt(largo / (1.8f * radioPiso)), 1, 8);
+                for (int i = 0; i < nf; i++)
+                {
+                    float t = (i + 0.5f) / nf;
+                    float x = largoX ? s.X0 + s.Ancho * t : s.CX, z = largoX ? s.CZ : s.Z0 + s.Fondo * t;
+                    if (nucleo && EnNucleo(x, z)) x = MuroEscX + 1.5f;
+                    var luz = Foco(g, "Luz_Techo_" + (i + 1).ToString("00"), V(x, yTecho - 0.15f, z), ColorLuzTecho, IntensidadLuzTecho, rango, 150f);
+                    luz.enabled = true;
+                    focos++;
+                }
+
+                // Luces de emergencia: pasillos, halls y vestíbulos (cada ~12 m)
+                bool circulacion = s.Nombre.Contains("Pasillo") || s.Nombre.Contains("Hall") || s.Nombre.Contains("Vestibulo");
+                if (circulacion)
+                {
+                    int ne = Mathf.Max(1, Mathf.CeilToInt(largo / SeparacionLucesEmergencia));
+                    for (int i = 0; i < ne; i++)
+                    {
+                        float t = (i + 0.5f) / ne;
+                        float x = largoX ? s.X0 + s.Ancho * t : s.CX, z = largoX ? s.CZ : s.Z0 + s.Fondo * t;
+                        if (nucleo && EnNucleo(x, z)) x = MuroEscX + 1.5f;
+                        var col = nucleo ? ColorEmergenciaNaranja : ColorEmergenciaBlanca;
+                        LuzEmergencia(g, $"LuzEmergencia_{s.Nombre}_{i + 1}", V(x, yTecho, z), col, 8f);
+                        emergencia++;
+                    }
+                }
+            }
+
+            // Escalera: una en cada descanso; salidas: sobre la puerta principal y la de emergencia
+            var esc = Grupo("Luces_Emergencia_Nucleo", raiz.Find("Nucleo_Vertical") ?? raiz);
+            for (int k = 0; k < PisosSuperiores; k++)
+            {
+                float yDesc = Y(k) + AltoPiso / 2f;
+                LuzEmergencia(esc, $"LuzEmergencia_Escalera_{NombrePiso(k)}-{NombrePiso(k + 1)}",
+                    V((TramoAX0 + TramoBX1) / 2f, yDesc + 2.4f, EscZDesc + FondoDescanso / 2f), ColorEmergenciaNaranja, 6f);
+                emergencia++;
+            }
+            var pb = raiz.Find("PB") ?? raiz;
+            var sal = Grupo("Luces_Emergencia_Salidas", pb);
+            float yPB = Y(0) + AltoMuro;
+            float xEmerg = PB_FinTiendaX + PB_AnchoPasilloPequeno / 2f;
+            LuzEmergencia(sal, "LuzEmergencia_Salida_Principal", V(PuertaPrincipalX, yPB, 1.0f), ColorEmergenciaNaranja, 7f);
+            LuzEmergencia(sal, "LuzEmergencia_Salida_Emergencia", V(xEmerg, yPB, W - T - 1.0f), ColorEmergenciaNaranja, 7f);
+            emergencia += 2;
+            Debug.Log($"[FICCT] Iluminación: {luminarias} luminarias (emisivas), {focos} focos de techo y {emergencia} luces de emergencia en tiempo real.");
+        }
+
+        static void Luminaria(Transform padre, string nombre, Vector3 techo, bool largoX)
+        {
+            var g = new GameObject(nombre);
+            g.transform.SetParent(padre, false);
+            g.transform.position = techo;
+            Vector3 tam(float corto, float alto, float largo) => largoX ? V(largo, alto, corto) : V(corto, alto, largo);
+            var c = Caja("Carcasa", g.transform, techo + Vector3.down * 0.03f, tam(0.3f, 0.06f, 1.24f), mLuminaria, false);
+            c.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
+            var t = Caja("Tubo", g.transform, techo + Vector3.down * 0.07f, tam(0.2f, 0.025f, 1.16f), mFluorescente, false);
+            t.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
+        }
+
+        static Light Foco(Transform padre, string nombre, Vector3 pos, Color color, float intensidad, float rango, float angulo)
+        {
+            var go = new GameObject(nombre);
+            go.transform.SetParent(padre, false);
+            go.transform.SetPositionAndRotation(pos, Quaternion.Euler(90f, 0f, 0f)); // hacia abajo
+            var l = go.AddComponent<Light>();
+            l.type = LightType.Spot;
+            l.spotAngle = angulo;
+            l.innerSpotAngle = angulo * 0.6f;
+            l.range = rango;
+            l.intensity = intensidad;
+            l.color = color;
+            l.shadows = LightShadows.None;
+            l.lightmapBakeType = LightmapBakeType.Realtime;
+            return l;
+        }
+
+        /// <summary>Equipo autónomo de emergencia en el techo: caja + dos lentes + foco (apagado hasta la emergencia).</summary>
+        static void LuzEmergencia(Transform padre, string nombre, Vector3 techo, Color color, float rango)
+        {
+            var g = new GameObject(nombre);
+            g.transform.SetParent(padre, false);
+            g.transform.position = techo;
+            var caja = Caja("Caja", g.transform, techo + Vector3.down * 0.05f, V(0.36f, 0.1f, 0.14f), mLuzEmergenciaCaja, false);
+            caja.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
+            for (int i = -1; i <= 1; i += 2)
+            {
+                var lente = Caja("Lente", g.transform, techo + V(0.1f * i, -0.115f, 0f), V(0.09f, 0.04f, 0.09f), mLuzEmergenciaLente, false);
+                lente.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
+            }
+            var l = Foco(g.transform, "Luz", techo + Vector3.down * 0.16f, color, IntensidadLuzEmergencia, rango, 130f);
+            l.enabled = false;
+        }
 
         // ---------------------------------------------------------------------
         //  Muros con huecos (puertas / ventanas)
@@ -709,6 +902,7 @@ namespace FICCT.EditorTools
         static Sala NuevaSala(Transform piso, string nombre, float x0, float z0, float x1, float z1, float y)
         {
             var s = new Sala { Nombre = nombre, X0 = x0, Z0 = z0, X1 = x1, Z1 = z1, Y = y };
+            _salas.Add(s);
             var go = new GameObject(nombre);
             go.transform.SetParent(piso, false);
             go.transform.position = V(s.CX, y, s.CZ);
@@ -863,8 +1057,8 @@ namespace FICCT.EditorTools
             Destino(s, (MuroEscX + LargoNucleo) / 2f, 5.5f);
             Destino(s, (MuroEscX + LargoNucleo) / 2f, Mathf.Min(zFin - 1.2f, 11.5f));
             if (p > 0) // en PB ese muro da a la Sala de Docentes; el PB tiene sus propias señales
-                SenalSalida(s.T, "Senal_Salida_" + NombrePiso(p), "SALIDA - ESCALERA",
-                    V(MuroEscX + T / 2f + 0.02f, Y(p) + 2.45f, EscZIni + 1.2f), Vector3.right);
+                SenalSalida(s.T, "Senal_Salida_" + NombrePiso(p), "Escalera_Izquierda",
+                    V(MuroEscX + T / 2f, Y(p) + 2.45f, EscZIni + 1.2f), Vector3.right);
             return s;
         }
 
@@ -971,11 +1165,11 @@ namespace FICCT.EditorTools
 
             // Señales de salida: puerta principal, salida de emergencia, hall y pasillo
             var sen = Grupo("PB_Senales_Salida", piso);
-            SenalSalida(sen, "Senal_Salida_Principal", "SALIDA", V(PuertaPrincipalX, y + AltoPuerta + 0.35f, T + 0.02f), Vector3.forward);
-            SenalSalida(sen, "Senal_Salida_Emergencia", "SALIDA DE EMERGENCIA", V(xEmerg, y + AltoPuerta + 0.35f, W - T - 0.02f), Vector3.back);
-            SenalSalida(sen, "Senal_Salida_Hall", "SALIDA", V(PuertaPrincipalX, y + 2.75f, 4.5f), Vector3.forward);
-            SenalSalida(sen, "Senal_Salida_Hall_Pasillo", "SALIDA", V(PB_FinHallX - 1.0f, y + 2.75f, AnchoPasillo / 2f), Vector3.right);
-            SenalSalida(sen, "Senal_Salida_Pasillo_Emergencia", "SALIDA DE EMERGENCIA", V(PB_FinTiendaX - 4f, y + 2.75f, AnchoPasillo / 2f), Vector3.left);
+            SenalSalida(sen, "Senal_Salida_Principal", "Salida_Abajo", V(PuertaPrincipalX, y + AltoPuerta + 0.35f, T), Vector3.forward);
+            SenalSalida(sen, "Senal_Salida_Emergencia", "Emergencia_Abajo", V(xEmerg, y + AltoPuerta + 0.35f, W - T), Vector3.back);
+            SenalSalida(sen, "Senal_Salida_Hall", "Salida_Arriba", V(PuertaPrincipalX, y + 2.75f, 4.5f), Vector3.forward);
+            SenalSalida(sen, "Senal_Salida_Hall_Pasillo", "Salida_Arriba", V(PB_FinHallX - 1.0f, y + 2.75f, AnchoPasillo / 2f), Vector3.right);
+            SenalSalida(sen, "Senal_Salida_Pasillo_Emergencia", "Emergencia_Arriba", V(PB_FinTiendaX - 4f, y + 2.75f, AnchoPasillo / 2f), Vector3.left);
 
             // Alarma PB: escalera (muro de Docentes, cara al hall), pasillo largo, hall de entrada, biblioteca
             var al = Grupo("PB_Alarma", piso);
