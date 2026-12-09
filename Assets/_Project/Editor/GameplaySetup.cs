@@ -85,9 +85,16 @@ namespace FICCT.EditorTools
             if (t.Find("Extintores") == null) Hijo(t, "Extintores").AddComponent<SistemaExtintores>();
 
             // Señalización (Shader Graph SenalSalida) e iluminación normal / de emergencia.
-            if (t.Find("Senalizacion") == null) Hijo(t, "Senalizacion").AddComponent<SistemaSenalizacion>();
+            var senal = t.Find("Senalizacion");
+            if (senal == null) senal = Hijo(t, "Senalizacion").transform;
+            var ss = senal.GetComponent<SistemaSenalizacion>();
+            if (ss == null) ss = senal.gameObject.AddComponent<SistemaSenalizacion>();
+            // Las dos señales del hall de PB apuntan a la salida principal: también se ponen en rojo con el derrumbe.
+            foreach (var n in new[] { "Senal_Salida_Principal", "Senal_Salida_Hall", "Senal_Salida_Hall_Pasillo" })
+                if (!ss.senalesSalidaPrincipal.Contains(n)) { ss.senalesSalidaPrincipal.Add(n); EditorUtility.SetDirty(ss); }
             if (t.Find("Iluminacion") == null) Hijo(t, "Iluminacion").AddComponent<SistemaIluminacion>();
             AsegurarPostProceso(t);
+            AplicarAnochecer(esc, false);
 
             // Componentes del jugador que se agregaron después (vida, extintor en la mano).
             var jug = t.Find("Jugador");
@@ -105,6 +112,78 @@ namespace FICCT.EditorTools
             AsegurarEnBuildSettings(FICCTBuilder.RutaEscena);
             EditorSceneManager.MarkSceneDirty(esc);
             return raiz;
+        }
+
+        // ------------------------------------------------------------------ ambientación: anochecer (clase nocturna)
+        public const string RutaCielo = "Assets/_Project/Materials/Cielo_Anochecer.mat";
+        public static Vector3 RotacionSol = new Vector3(6f, 25f, 0f);          // casi en el horizonte, entra por la fachada frontal
+        public static Color ColorSol = new Color(1f, 0.52f, 0.26f);
+        public static float IntensidadSol = 0.3f;
+        // Luz ambiente (degradado) ANTES de la alarma: el interior se ve bien iluminado; SistemaIluminacion la baja
+        // a factorAmbiente (22 %) con el apagón.
+        public static Color AmbienteCielo = new Color(0.42f, 0.43f, 0.48f);
+        public static Color AmbienteHorizonte = new Color(0.39f, 0.37f, 0.35f);
+        public static Color AmbienteSuelo = new Color(0.16f, 0.15f, 0.14f);
+        public static float IntensidadReflejos = 0.4f;
+
+        [MenuItem("FICCT/Ambientar anochecer")]
+        public static void AnochecerDesdeMenu()
+        {
+            var esc = SceneManager.GetActiveScene();
+            AplicarAnochecer(esc, true);
+            EditorSceneManager.SaveScene(esc);
+        }
+
+        /// <summary>Cielo oscuro (procedural), sol bajo y anaranjado y luz ambiente en degradado.
+        /// Sin 'forzar' solo se aplica una vez (si el cielo de la escena aún no es Cielo_Anochecer).</summary>
+        public static void AplicarAnochecer(Scene esc, bool forzar)
+        {
+            var cielo = AssetDatabase.LoadAssetAtPath<Material>(RutaCielo);
+            if (!forzar && cielo != null && RenderSettings.skybox == cielo) return;
+            if (cielo == null)
+            {
+                cielo = new Material(Shader.Find("Skybox/Procedural"));
+                AssetDatabase.CreateAsset(cielo, RutaCielo);
+            }
+            cielo.SetFloat("_SunDisk", 2f);                // alta calidad
+            cielo.SetFloat("_SunSize", 0.05f);
+            cielo.SetFloat("_SunSizeConvergence", 4f);
+            cielo.SetFloat("_AtmosphereThickness", 1.45f);   // horizonte más anaranjado
+            cielo.SetColor("_SkyTint", new Color(0.32f, 0.36f, 0.5f));
+            cielo.SetColor("_GroundColor", new Color(0.1f, 0.09f, 0.09f));
+            cielo.SetFloat("_Exposure", 0.42f);              // cielo oscuro
+            EditorUtility.SetDirty(cielo);
+
+            // Sol: la luz direccional de la escena (fuera de FICCT_Edificio y de Gameplay)
+            var sol = esc.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<Light>(true))
+                .FirstOrDefault(l => l.type == LightType.Directional);
+            if (sol == null)
+            {
+                var go = new GameObject("Sol");
+                SceneManager.MoveGameObjectToScene(go, esc);
+                Undo.RegisterCreatedObjectUndo(go, "Crear Sol");
+                sol = go.AddComponent<Light>();
+                sol.type = LightType.Directional;
+                sol.shadows = LightShadows.Soft;
+            }
+            Undo.RecordObject(sol, "Anochecer");
+            Undo.RecordObject(sol.transform, "Anochecer");
+            sol.transform.rotation = Quaternion.Euler(RotacionSol);
+            sol.color = ColorSol;
+            sol.intensity = IntensidadSol;
+            sol.colorTemperature = 6570f;
+            sol.useColorTemperature = false;
+
+            RenderSettings.skybox = cielo;
+            RenderSettings.sun = sol;
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = AmbienteCielo;
+            RenderSettings.ambientEquatorColor = AmbienteHorizonte;
+            RenderSettings.ambientGroundColor = AmbienteSuelo;
+            RenderSettings.reflectionIntensity = IntensidadReflejos;
+            DynamicGI.UpdateEnvironment();
+            EditorSceneManager.MarkSceneDirty(esc);
+            AssetDatabase.SaveAssets();
         }
 
         public const string RutaPerfilPostProceso = "Assets/_Project/Settings/PostProceso_FICCT.asset";

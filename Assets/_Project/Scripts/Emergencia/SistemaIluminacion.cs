@@ -36,6 +36,7 @@ namespace FICCT.Emergencia
         [Tooltip("Peso de la distancia vertical (otro piso casi no se ve)")] public float pesoVertical = 4f;
 
         [Header("Luces de emergencia")]
+        [Tooltip("Multiplica la intensidad de los focos de emergencia (son de baja intensidad)")] [Range(0f, 2f)] public float brilloEmergencia = 0.65f;
         [Tooltip("Brillo de la lente (emisión HDR) cuando está encendida")] public float emisionLente = 3f;
         [Tooltip("Segundos de encendido gradual")] [Min(0.01f)] public float rampaEmergencia = 0.35f;
 
@@ -60,6 +61,8 @@ namespace FICCT.Emergencia
         bool _ambienteGuardado;
         SphericalHarmonicsL2 _probeOriginal;
         float _reflejosOriginal;
+        AmbientMode _modoOriginal;
+        Color _cieloOriginal, _ecuadorOriginal, _sueloOriginal;
 
         void Awake()
         {
@@ -200,7 +203,7 @@ namespace FICCT.Emergencia
         {
             foreach (var e in _equipos)
             {
-                e.luz.intensity = e.intensidad * k;
+                e.luz.intensity = e.intensidad * brilloEmergencia * k;
                 var c = e.luz.color * (emisionLente * k);
                 foreach (var r in e.lentes)
                 {
@@ -228,15 +231,40 @@ namespace FICCT.Emergencia
             _ambienteGuardado = true;
             _probeOriginal = RenderSettings.ambientProbe;
             _reflejosOriginal = RenderSettings.reflectionIntensity;
-            RenderSettings.ambientProbe = _probeOriginal * factorAmbiente;
+            _modoOriginal = RenderSettings.ambientMode;
+            _cieloOriginal = RenderSettings.ambientSkyColor;
+            _ecuadorOriginal = RenderSettings.ambientEquatorColor;
+            _sueloOriginal = RenderSettings.ambientGroundColor;
+            if (_modoOriginal != AmbientMode.Skybox)
+            {
+                // Degradado / color plano: Unity recalcula la sonda a partir de los colores.
+                RenderSettings.ambientSkyColor = Escalar(_cieloOriginal, factorAmbiente);
+                RenderSettings.ambientEquatorColor = Escalar(_ecuadorOriginal, factorAmbiente);
+                RenderSettings.ambientGroundColor = Escalar(_sueloOriginal, factorAmbiente);
+            }
+            else RenderSettings.ambientProbe = _probeOriginal * factorAmbiente;
             RenderSettings.reflectionIntensity = _reflejosOriginal * factorReflejos;
+        }
+
+        /// <summary>Escala la luz en espacio lineal (los colores de RenderSettings están en gamma).</summary>
+        static Color Escalar(Color c, float k)
+        {
+            var l = c.linear;
+            var g = new Color(l.r * k, l.g * k, l.b * k).gamma;
+            return new Color(g.r, g.g, g.b, c.a);
         }
 
         void RestaurarAmbiente()
         {
             if (!_ambienteGuardado) return;
             _ambienteGuardado = false;
-            RenderSettings.ambientProbe = _probeOriginal;
+            if (_modoOriginal != AmbientMode.Skybox)
+            {
+                RenderSettings.ambientSkyColor = _cieloOriginal;
+                RenderSettings.ambientEquatorColor = _ecuadorOriginal;
+                RenderSettings.ambientGroundColor = _sueloOriginal;
+            }
+            else RenderSettings.ambientProbe = _probeOriginal;
             RenderSettings.reflectionIntensity = _reflejosOriginal;
         }
 

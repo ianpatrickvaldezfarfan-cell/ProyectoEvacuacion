@@ -10,8 +10,8 @@ namespace FICCT.Emergencia
     /// </summary>
     public class SistemaSenalizacion : MonoBehaviour
     {
-        [Tooltip("Señales que guían a la salida principal (pasan a Bloqueada con el derrumbe)")]
-        public List<string> senalesSalidaPrincipal = new List<string> { "Senal_Salida_Principal" };
+        [Tooltip("Señales que guían a la salida principal (pasan a Bloqueada con el derrumbe): la de la puerta y las dos del hall de PB")]
+        public List<string> senalesSalidaPrincipal = new List<string> { "Senal_Salida_Principal", "Senal_Salida_Hall", "Senal_Salida_Hall_Pasillo" };
         [Tooltip("Señales que guían a la salida de emergencia")]
         public List<string> senalesSalidaEmergencia = new List<string> { "Senal_Salida_Emergencia", "Senal_Salida_Pasillo_Emergencia" };
 

@@ -117,7 +117,8 @@ _panel.SetPropertyBlock(_mpb);
 
 - Al iniciar la escena: Estado = 0 (Normal).
 - `GameManager.OnEmergenciaIniciada` → Estado = 1 en todas las señales.
-- `GameManager.OnSalidaBloqueada("Salida_Principal")` (derrumbe) → Estado = 2 en la señal de la salida principal.
+- `GameManager.OnSalidaBloqueada("Salida_Principal")` (derrumbe) → Estado = 2 en la señal de la salida principal y en
+  las dos del hall de PB que apuntan a ella (lista `senalesSalidaPrincipal` de `Gameplay/Senalizacion`).
 
 **¿Por qué MaterialPropertyBlock?** Todas las señales de una variante comparten **un solo material**. Con
 `renderer.material` Unity crearía una copia por señal; con el property block cada renderer tiene su propio `_Estado`
@@ -141,7 +142,11 @@ sin duplicar materiales. (Como contrapartida, esos pocos renderers salen del SRP
 - Al iniciar la emergencia, `Gameplay/Iluminacion` (`SistemaIluminacion.cs`) hace un **parpadeo de corte**, apaga focos
   y tubos (cambia el material del tubo por una versión sin emisión), baja la **luz ambiente** (sonda SH al 22 %) y los
   reflejos, y enciende las luces de emergencia `LuzEmergencia_*` (blancas en pasillos y halls, naranjas en escalera y
-  salidas). El sol no cambia.
+  salidas, al 65 % de su intensidad). El sol no cambia.
+- Ambientación: **anochecer** (clase nocturna). Cielo procedural oscuro (`Materials/Cielo_Anochecer.mat`), sol casi en
+  el horizonte, anaranjado y débil, y luz ambiente en degradado (Trilight) para que antes de la alarma el interior se vea
+  bien iluminado. Con el apagón el ambiente baja al 22 % (escalado en espacio lineal) y el interior pierde ~47 % de brillo.
+  Se aplica con el menú **FICCT > Ambientar anochecer** (o automáticamente desde *Crear o completar Gameplay*).
 - **Rendimiento:** el proyecto usa **Forward+** (PC_Renderer), que no tiene el límite de 8 luces por objeto del Forward
   clásico (en el perfil Mobile, Forward, el límite es 4 por objeto); el máximo es de 256 luces visibles en escritorio.
   Aun así, con los 126 focos del edificio encendidos el editor bajaba a la mitad de FPS, así que
