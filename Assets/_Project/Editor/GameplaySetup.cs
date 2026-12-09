@@ -5,8 +5,10 @@
 using System.Linq;
 using FICCT.Alarma;
 using FICCT.Core;
+using FICCT.Emergencia;
 using FICCT.Interaccion;
 using FICCT.Jugador;
+using FICCT.NPC;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -62,6 +64,14 @@ namespace FICCT.EditorTools
                 Hijo(t, "Puertas").AddComponent<PuertasEdificio>();
 
             if (t.Find("Jugador") == null) CrearJugador(t);
+
+            // Personas (se crean al iniciar Play a partir de la lista de GestorNPCs).
+            if (t.Find("NPCs") == null)
+                Hijo(t, "NPCs").AddComponent<GestorNPCs>();
+
+            // Ruta bloqueada: derrumbe de la salida principal ~45 s después de iniciar la emergencia.
+            if (t.Find("RutaBloqueada") == null)
+                Hijo(t, "RutaBloqueada").AddComponent<BloqueoSalida>();
 
             // La cámara del jugador sustituye a la "Main Camera" por defecto de la escena.
             foreach (var g in esc.GetRootGameObjects())

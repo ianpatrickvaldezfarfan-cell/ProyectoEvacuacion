@@ -1,0 +1,267 @@
+using System;
+using System.Collections.Generic;
+using FICCT.Core;
+using UnityEngine;
+using UnityEngine.AI;
+using Random = UnityEngine.Random;
+
+namespace FICCT.NPC
+{
+    /// <summary>
+    /// Crea a las personas del simulacro al iniciar Play, a partir de una lista (sala, rol, cantidad).
+    /// Las salas y sus "Destinos" se buscan por nombre en FICCT_Edificio, así que regenerar el edificio
+    /// no rompe nada mientras los nombres se mantengan. Va bajo "Gameplay/NPCs".
+    /// </summary>
+    public class GestorNPCs : MonoBehaviour
+    {
+        [Serializable]
+        public class GrupoNPC
+        {
+            public string sala;
+            public RolNPC rol = RolNPC.Normal;
+            [Min(1)] public int cantidad = 1;
+            public GrupoNPC() { }
+            public GrupoNPC(string sala, int cantidad = 1, RolNPC rol = RolNPC.Normal) { this.sala = sala; this.cantidad = cantidad; this.rol = rol; }
+        }
+
+        [Tooltip("Dónde aparece cada persona al empezar. 'sala' es el nombre exacto en FICCT_Edificio (ej. P2_Aula_23).")]
+        public List<GrupoNPC> grupos = GruposPorDefecto();
+
+        [Header("Variedad")]
+        [Tooltip("0 = aleatorio en cada partida")] public int semilla = 0;
+        public Vector2 velocidadRutina = new Vector2(1.1f, 1.5f);
+        public Vector2 velocidadEvacuacion = new Vector2(1.4f, 3.0f);
+        public Vector2 retrasoReaccion = new Vector2(0.5f, 7f);
+        [Range(0, 1)] public float probRutaCorta = 0.7f;
+        public float velocidadSiguiendo = 3.6f;
+        public float velocidadSiguiendoHerido = 2.4f;
+
+        public List<PersonaNPC> Personas { get; } = new List<PersonaNPC>();
+
+        static readonly Color[] Ropa =
+        {
+            new Color(0.80f, 0.15f, 0.15f), new Color(0.15f, 0.35f, 0.80f), new Color(0.15f, 0.60f, 0.25f),
+            new Color(0.95f, 0.75f, 0.10f), new Color(0.55f, 0.20f, 0.65f), new Color(0.95f, 0.50f, 0.10f),
+            new Color(0.10f, 0.65f, 0.70f), new Color(0.90f, 0.90f, 0.90f), new Color(0.25f, 0.25f, 0.28f),
+            new Color(0.85f, 0.40f, 0.60f), new Color(0.45f, 0.30f, 0.15f), new Color(0.50f, 0.75f, 0.95f),
+            new Color(0.60f, 0.80f, 0.20f), new Color(0.70f, 0.10f, 0.35f),
+        };
+        static readonly Color[] Piel =
+        {
+            new Color(0.96f, 0.80f, 0.69f), new Color(0.87f, 0.67f, 0.51f), new Color(0.76f, 0.57f, 0.42f),
+            new Color(0.58f, 0.40f, 0.28f), new Color(0.40f, 0.27f, 0.18f),
+        };
+        static readonly Color[] Pantalon =
+        {
+            new Color(0.12f, 0.16f, 0.30f), new Color(0.18f, 0.18f, 0.18f), new Color(0.35f, 0.30f, 0.22f),
+            new Color(0.30f, 0.35f, 0.45f), new Color(0.08f, 0.08f, 0.10f),
+        };
+
+        static Material _material;
+        MaterialPropertyBlock _mpb;
+
+        public static List<GrupoNPC> GruposPorDefecto() => new List<GrupoNPC>
+        {
+            // PB
+            new GrupoNPC("PB_Biblioteca", 3), new GrupoNPC("PB_Hall_Entrada"), new GrupoNPC("PB_Centro_Sistemas"),
+            new GrupoNPC("PB_Tienda"),
+            // P1
+            new GrupoNPC("P1_Aula_11"), new GrupoNPC("P1_Aula_13"), new GrupoNPC("P1_Aula_15"),
+            new GrupoNPC("P1_Oficina_CPD"), new GrupoNPC("P1_Espacio_Estudio"),
+            // P2
+            new GrupoNPC("P2_Aula_21"), new GrupoNPC("P2_Aula_22"), new GrupoNPC("P2_Aula_24"), new GrupoNPC("P2_Aula_26"),
+            new GrupoNPC("P2_Decanato"),
+            // P3
+            new GrupoNPC("P3_Aula_31"), new GrupoNPC("P3_Aula_33"), new GrupoNPC("P3_Aula_35"),
+            new GrupoNPC("P3_Aula_Pequena_A"), new GrupoNPC("P3_Direccion_Carrera"),
+            // P4
+            new GrupoNPC("P4_Lab_41"), new GrupoNPC("P4_Lab_43"), new GrupoNPC("P4_Lab_45"), new GrupoNPC("P4_Auditorio", 2),
+            // Desorientado
+            new GrupoNPC("P2_Aula_25", 1, RolNPC.Desorientado),
+            // Atrapadas / heridas
+            new GrupoNPC("P3_Bano_Hombres", 1, RolNPC.Atrapado),
+            new GrupoNPC("P4_Lab_44", 1, RolNPC.Atrapado),
+            new GrupoNPC("PB_Biblioteca", 1, RolNPC.Atrapado),
+        };
+
+        void Start()
+        {
+            if (!EdificioFICCT.Disponible)
+            {
+                Debug.LogWarning("[GestorNPCs] No se encontró " + EdificioFICCT.NombreRaiz + "; no se crean personas.", this);
+                return;
+            }
+            if (semilla != 0) Random.InitState(semilla);
+            _mpb = new MaterialPropertyBlock();
+            AgregarObstaculoAlJugador();
+
+            int indice = 0;
+            foreach (var g in grupos)
+            {
+                if (g == null || string.IsNullOrEmpty(g.sala)) continue;
+                var destinos = new List<Transform>(EdificioFICCT.Destinos(g.sala));
+                if (destinos.Count == 0)
+                {
+                    Debug.LogWarning($"[GestorNPCs] La sala '{g.sala}' no existe o no tiene Destinos.", this);
+                    continue;
+                }
+                for (int i = 0; i < g.cantidad; i++)
+                {
+                    // Destinos distintos dentro del grupo mientras alcancen.
+                    if (destinos.Count == 0) destinos.AddRange(EdificioFICCT.Destinos(g.sala));
+                    int k = Random.Range(0, destinos.Count);
+                    var d = destinos[k];
+                    destinos.RemoveAt(k);
+                    var p = Crear(++indice, g, d.position);
+                    if (p != null) Personas.Add(p);
+                }
+            }
+            Debug.Log($"[GestorNPCs] {Personas.Count} personas creadas.");
+        }
+
+        PersonaNPC Crear(int indice, GrupoNPC g, Vector3 posicion)
+        {
+            if (!NavMesh.SamplePosition(posicion, out var hit, 1.5f, NavMesh.AllAreas))
+            {
+                Debug.LogWarning($"[GestorNPCs] Destino fuera del NavMesh en {g.sala} ({posicion}).", this);
+                return null;
+            }
+
+            string sufijo = g.rol == RolNPC.Normal ? "" : "_" + g.rol;
+            var go = new GameObject($"NPC_{indice:00}_{g.sala}{sufijo}");
+            go.transform.SetParent(transform, false);
+            // La posición se fija ANTES de agregar el NavMeshAgent (si no, no encuentra el NavMesh).
+            go.transform.SetPositionAndRotation(hit.position, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f));
+
+            var col = go.AddComponent<CapsuleCollider>();
+            col.isTrigger = true; // para que la mira del jugador lo detecte (E) sin bloquear el paso
+            col.center = new Vector3(0f, 0.9f, 0f);
+            col.height = 1.8f;
+            col.radius = 0.3f;
+
+            var obs = go.AddComponent<NavMeshObstacle>(); // se usa solo cuando está tumbado
+            obs.carving = false;
+            obs.enabled = false;
+
+            CrearCuerpo(go.transform, g.rol);
+            CrearIndicador(go.transform, g.rol == RolNPC.Atrapado);
+
+            var ag = go.AddComponent<NavMeshAgent>();
+            ag.radius = 0.28f;
+            ag.height = 1.75f;
+            ag.baseOffset = 0f;
+            ag.acceleration = 8f;
+            ag.angularSpeed = 400f;
+            ag.stoppingDistance = 0.3f;
+            ag.autoBraking = true;
+            ag.obstacleAvoidanceType = ObstacleAvoidanceType.MedQualityObstacleAvoidance;
+            ag.avoidancePriority = Random.Range(30, 70);
+
+            var npc = go.AddComponent<PersonaNPC>();
+            npc.rol = g.rol;
+            npc.salaInicial = g.sala;
+            npc.velocidadRutina = Random.Range(velocidadRutina.x, velocidadRutina.y);
+            npc.velocidadEvacuacion = Random.Range(velocidadEvacuacion.x, velocidadEvacuacion.y);
+            npc.retrasoReaccion = Random.Range(retrasoReaccion.x, retrasoReaccion.y);
+            npc.probRutaCorta = probRutaCorta;
+            npc.velocidadSiguiendo = g.rol == RolNPC.Atrapado ? velocidadSiguiendoHerido : velocidadSiguiendo;
+            return npc;
+        }
+
+        // ------------------------------------------------------------------ Cuerpo con primitivas
+
+        void CrearCuerpo(Transform raiz, RolNPC rol)
+        {
+            var modelo = new GameObject("Modelo").transform;
+            modelo.SetParent(raiz, false);
+
+            var ropa = Ropa[Random.Range(0, Ropa.Length)];
+            var piel = Piel[Random.Range(0, Piel.Length)];
+            var pant = Pantalon[Random.Range(0, Pantalon.Length)];
+            float escala = Random.Range(0.92f, 1.06f);
+            modelo.localScale = Vector3.one * escala;
+
+            Parte(PrimitiveType.Cube, "Piernas", modelo, new Vector3(0f, 0.38f, 0f), new Vector3(0.34f, 0.76f, 0.22f), pant);
+            Parte(PrimitiveType.Capsule, "Cuerpo", modelo, new Vector3(0f, 1.1f, 0f), new Vector3(0.48f, 0.4f, 0.3f), ropa);
+            Parte(PrimitiveType.Sphere, "Cabeza", modelo, new Vector3(0f, 1.6f, 0f), new Vector3(0.25f, 0.27f, 0.25f), piel);
+            // "Visor": marca la dirección en la que mira (ojos/frente).
+            Parte(PrimitiveType.Cube, "Visor", modelo, new Vector3(0f, 1.63f, 0.115f), new Vector3(0.16f, 0.05f, 0.04f), new Color(0.08f, 0.08f, 0.1f));
+        }
+
+        void Parte(PrimitiveType tipo, string nombre, Transform padre, Vector3 pos, Vector3 escala, Color color)
+        {
+            var go = GameObject.CreatePrimitive(tipo);
+            go.name = nombre;
+            Destroy(go.GetComponent<Collider>());
+            go.transform.SetParent(padre, false);
+            go.transform.localPosition = pos;
+            go.transform.localScale = escala;
+            var r = go.GetComponent<MeshRenderer>();
+            r.sharedMaterial = Material;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            _mpb.Clear();
+            _mpb.SetColor("_BaseColor", color);
+            _mpb.SetColor("_Color", color);
+            r.SetPropertyBlock(_mpb);
+        }
+
+        static Material Material
+        {
+            get
+            {
+                if (_material != null) return _material;
+                var sh = Shader.Find("Universal Render Pipeline/Lit");
+                if (sh == null) sh = Shader.Find("Standard");
+                _material = new Material(sh) { name = "NPC_Runtime" };
+                if (_material.HasProperty("_Smoothness")) _material.SetFloat("_Smoothness", 0.25f);
+                return _material;
+            }
+        }
+
+        void CrearIndicador(Transform raiz, bool conBaliza)
+        {
+            var ind = new GameObject("Indicador");
+            ind.transform.SetParent(raiz, false);
+            ind.transform.localPosition = new Vector3(0f, 2.25f, 0f);
+            var tm = ind.AddComponent<TextMesh>();
+            tm.text = "?";
+            tm.anchor = TextAnchor.MiddleCenter;
+            tm.alignment = TextAlignment.Center;
+            tm.fontSize = 64;
+            tm.characterSize = 0.4f * 10f / tm.fontSize;
+            tm.fontStyle = FontStyle.Bold;
+            var fuente = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (fuente != null)
+            {
+                tm.font = fuente;
+                ind.GetComponent<MeshRenderer>().sharedMaterial = fuente.material;
+            }
+            if (conBaliza)
+            {
+                var l = new GameObject("Baliza").AddComponent<Light>();
+                l.transform.SetParent(ind.transform, false);
+                l.type = LightType.Point;
+                l.range = 3.5f;
+                l.intensity = 2f;
+                l.shadows = LightShadows.None;
+                l.enabled = false;
+            }
+            ind.SetActive(false);
+        }
+
+        void AgregarObstaculoAlJugador()
+        {
+            var j = GameObject.FindGameObjectWithTag("Player");
+            if (j == null || j.GetComponent<NavMeshObstacle>() != null) return;
+            var o = j.AddComponent<NavMeshObstacle>();
+            o.shape = NavMeshObstacleShape.Capsule;
+            o.center = new Vector3(0f, 0.9f, 0f);
+            o.radius = 0.35f;
+            o.height = 1.8f;
+            o.carving = false; // solo para que los NPCs lo esquiven
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ReiniciarEstaticos() => _material = null;
+    }
+}

@@ -1,18 +1,40 @@
 using System;
+using System.Collections.Generic;
 using FICCT.Jugador;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using Object = UnityEngine.Object;
 
 namespace FICCT.Core
 {
     public enum EstadoSimulacro { Normal, Emergencia, Finalizado }
 
+    /// <summary>Resumen del simulacro para la futura pantalla de resultados (se calcula al finalizar).</summary>
+    [Serializable]
+    public struct ResultadoSimulacro
+    {
+        public bool exito;
+        public float tiempoEvacuacion;
+        public string origenEmergencia;
+        public bool alarmaManual;          // misión extra: el jugador activó un pulsador
+        public int personas;               // NPCs que podían evacuar por sí mismos (incluye desorientados)
+        public int evacuados;              // de esas, cuántas llegaron al punto de encuentro
+        public int noLlegaron;             // personas - evacuados
+        public int atrapadas;              // personas atrapadas/heridas
+        public int salvadas;               // atrapadas que el jugador llevó al punto de encuentro
+        public int atrapadasSinRescatar;   // atrapadas - salvadas
+        public int desorientadosGuiados;   // desorientados que el jugador guió y llegaron
+        public int redirigidos;            // NPCs que cambiaron de salida por la ruta bloqueada
+        public List<string> salidasBloqueadas;
+    }
+
     /// <summary>
     /// Estado global del simulacro: Normal → Emergencia → Finalizado.
     /// La emergencia empieza sola a los 'segundosHastaEmergencia', con F1 o al activar un pulsador manual.
     /// Las sirenas del edificio escuchan OnEmergenciaIniciada / OnEvacuacionFinalizada (el GameManager no toca audio).
-    /// La evacuación termina (con éxito) cuando el jugador llega a la zona marcada del punto de encuentro,
-    /// o (sin éxito) si se agota 'tiempoLimiteEvacuacion' (0 = sin límite).
+    /// La evacuación termina (con éxito) cuando el jugador llega a la zona marcada del punto de encuentro
+    /// —esperando un poco a quienes lo siguen o siguen en camino— o (sin éxito) si se agota 'tiempoLimiteEvacuacion'.
+    /// También lleva la cuenta de personas (NPCs) para la pantalla de resultados.
     /// </summary>
     [DefaultExecutionOrder(-100)]
     public class GameManager : MonoBehaviour
@@ -25,6 +47,9 @@ namespace FICCT.Core
 
         [Header("Evacuación")]
         [Tooltip("0 = sin límite")] [Min(0)] public float tiempoLimiteEvacuacion = 0f;
+        [Tooltip("Cuando el jugador llega al punto de encuentro, segundos máximos que se espera a quienes lo siguen " +
+                 "o aún están en camino antes de cerrar el conteo.")]
+        [Min(0)] public float esperaMaximaConteo = 15f;
 
         public EstadoSimulacro Estado { get; private set; } = EstadoSimulacro.Normal;
         public float TiempoEnNormal { get; private set; }
@@ -37,16 +62,41 @@ namespace FICCT.Core
         /// <summary>Misión extra: el jugador activó un pulsador manual antes de que empezara la emergencia.</summary>
         public bool AlarmaActivadaPorJugador { get; private set; }
 
+        // --- Conteo de personas ---
+        public int TotalPersonas { get; private set; }
+        public int TotalAtrapadas { get; private set; }
+        public int Evacuados { get; private set; }
+        public int Salvadas { get; private set; }
+        public int DesorientadosGuiados { get; private set; }
+        public int Redirigidos { get; private set; }
+        /// <summary>Personas que siguen al jugador en este momento.</summary>
+        public int EscoltasEnCamino { get { Limpiar(_escoltas); return _escoltas.Count; } }
+        /// <summary>Personas evacuando que aún no llegaron (incluye escoltas).</summary>
+        public int PersonasEnCamino { get { Limpiar(_enCamino); return _enCamino.Count; } }
+        /// <summary>El jugador ya está en el punto de encuentro y se espera a los demás.</summary>
+        public bool EsperandoConteo { get; private set; }
+        public float SegundosEsperandoConteo => _esperaConteo;
+        public IReadOnlyCollection<string> SalidasBloqueadas => _bloqueadas;
+        public ResultadoSimulacro Resultado { get; private set; }
+
         /// <summary>(anterior, nuevo)</summary>
         public event Action<EstadoSimulacro, EstadoSimulacro> OnEstadoCambiado;
         public event Action OnEmergenciaIniciada;
         /// <summary>(éxito, tiempo de evacuación en segundos)</summary>
         public event Action<bool, float> OnEvacuacionFinalizada;
+        /// <summary>Nombre de la salida bloqueada (p. ej. "Salida_Principal").</summary>
+        public event Action<string> OnSalidaBloqueada;
+        /// <summary>Una persona llegó al punto de encuentro (true = era una persona atrapada, salvada).</summary>
+        public event Action<bool> OnPersonaLlego;
 
         InputAction _teclaEmergencia;
         Transform _jugador;
         Bounds _zonaSegura;
         bool _hayZona;
+        float _esperaConteo;
+        readonly HashSet<Object> _escoltas = new HashSet<Object>();
+        readonly HashSet<Object> _enCamino = new HashSet<Object>();
+        readonly HashSet<string> _bloqueadas = new HashSet<string>();
 
         // Compatible con "Enter Play Mode Options" sin recarga de dominio.
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -93,13 +143,28 @@ namespace FICCT.Core
 
                 case EstadoSimulacro.Emergencia:
                     TiempoEvacuacion += Time.deltaTime;
-                    if (_hayZona && _jugador != null && _zonaSegura.Contains(_jugador.position))
-                        FinalizarEvacuacion(true);
-                    else if (tiempoLimiteEvacuacion > 0f && TiempoEvacuacion >= tiempoLimiteEvacuacion)
+                    if (JugadorEnZona())
+                    {
+                        // Espera a quienes lo siguen / siguen en camino (con un máximo) antes de cerrar el conteo.
+                        EsperandoConteo = PersonasEnCamino > 0 || EscoltasEnCamino > 0;
+                        if (EsperandoConteo) _esperaConteo += Time.deltaTime;
+                        if (!EsperandoConteo || _esperaConteo >= esperaMaximaConteo) FinalizarEvacuacion(true);
+                    }
+                    else
+                    {
+                        EsperandoConteo = false;
+                        _esperaConteo = 0f;
+                    }
+                    if (Estado == EstadoSimulacro.Emergencia && tiempoLimiteEvacuacion > 0f && TiempoEvacuacion >= tiempoLimiteEvacuacion)
                         FinalizarEvacuacion(false);
                     break;
             }
         }
+
+        public bool JugadorEnZona() => _hayZona && _jugador != null && _zonaSegura.Contains(_jugador.position);
+
+        /// <summary>¿Está este punto dentro de la zona marcada del punto de encuentro?</summary>
+        public bool EnZonaSegura(Vector3 p) => _hayZona && _zonaSegura.Contains(p);
 
         public void IniciarEmergencia(string origen = "Manual")
         {
@@ -124,10 +189,83 @@ namespace FICCT.Core
         {
             if (Estado != EstadoSimulacro.Emergencia) return;
             EvacuacionExitosa = exito;
+            EsperandoConteo = false;
+            Resultado = CalcularResultado();
             CambiarEstado(EstadoSimulacro.Finalizado);
-            Debug.Log($"[GameManager] Evacuación finalizada ({(exito ? "éxito" : "fracaso")}) en {TiempoEvacuacion:0.0} s");
+            var r = Resultado;
+            Debug.Log($"[GameManager] Evacuación finalizada ({(exito ? "éxito" : "fracaso")}) en {TiempoEvacuacion:0.0} s · " +
+                      $"evacuados {r.evacuados}/{r.personas} (no llegaron {r.noLlegaron}) · salvadas {r.salvadas}/{r.atrapadas} · " +
+                      $"desorientados guiados {r.desorientadosGuiados} · redirigidos {r.redirigidos}");
             OnEvacuacionFinalizada?.Invoke(exito, TiempoEvacuacion);
         }
+
+        // ------------------------------------------------------------------ Personas
+
+        /// <summary>Cada NPC se registra al aparecer. 'atrapada' = persona atrapada/herida que hay que rescatar.</summary>
+        public void RegistrarPersona(bool atrapada)
+        {
+            if (atrapada) TotalAtrapadas++;
+            else TotalPersonas++;
+        }
+
+        /// <summary>Un NPC llegó al punto de encuentro. Tras finalizar ya no cuenta.</summary>
+        public void NotificarLlegada(Object quien, bool atrapada, bool guiadoPorJugador)
+        {
+            _escoltas.Remove(quien);
+            _enCamino.Remove(quien);
+            if (Estado == EstadoSimulacro.Finalizado) return;
+            if (atrapada) Salvadas++;
+            else
+            {
+                Evacuados++;
+                if (guiadoPorJugador) DesorientadosGuiados++;
+            }
+            OnPersonaLlego?.Invoke(atrapada);
+        }
+
+        /// <summary>Un NPC cambió de salida porque la suya quedó bloqueada.</summary>
+        public void NotificarRedireccion() { if (Estado == EstadoSimulacro.Emergencia) Redirigidos++; }
+
+        /// <summary>Marca/desmarca a un NPC que sigue al jugador.</summary>
+        public void RegistrarEscolta(Object quien, bool activa)
+        {
+            if (activa) _escoltas.Add(quien); else _escoltas.Remove(quien);
+        }
+
+        /// <summary>Marca/desmarca a un NPC que está evacuando y aún no llegó.</summary>
+        public void RegistrarEnCamino(Object quien, bool enCamino)
+        {
+            if (enCamino) _enCamino.Add(quien); else _enCamino.Remove(quien);
+        }
+
+        /// <summary>Una salida queda bloqueada (derrumbe). Avisa a quienes escuchan OnSalidaBloqueada.</summary>
+        public void BloquearSalida(string salida)
+        {
+            if (!_bloqueadas.Add(salida)) return;
+            Debug.Log("[GameManager] ¡Salida bloqueada!: " + salida);
+            OnSalidaBloqueada?.Invoke(salida);
+        }
+
+        public bool SalidaBloqueada(string salida) => _bloqueadas.Contains(salida);
+
+        ResultadoSimulacro CalcularResultado() => new ResultadoSimulacro
+        {
+            exito = EvacuacionExitosa,
+            tiempoEvacuacion = TiempoEvacuacion,
+            origenEmergencia = OrigenEmergencia,
+            alarmaManual = AlarmaActivadaPorJugador,
+            personas = TotalPersonas,
+            evacuados = Evacuados,
+            noLlegaron = Mathf.Max(0, TotalPersonas - Evacuados),
+            atrapadas = TotalAtrapadas,
+            salvadas = Salvadas,
+            atrapadasSinRescatar = Mathf.Max(0, TotalAtrapadas - Salvadas),
+            desorientadosGuiados = DesorientadosGuiados,
+            redirigidos = Redirigidos,
+            salidasBloqueadas = new List<string>(_bloqueadas),
+        };
+
+        static void Limpiar(HashSet<Object> s) => s.RemoveWhere(o => o == null);
 
         void CambiarEstado(EstadoSimulacro nuevo)
         {

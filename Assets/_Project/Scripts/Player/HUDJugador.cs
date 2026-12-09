@@ -11,11 +11,35 @@ namespace FICCT.Jugador
     {
         public InteractorJugador interactor;
 
-        GUIStyle _centro, _esquina, _alerta, _sombra, _sombraEsquina, _sombraAlerta;
+        [Tooltip("Segundos que se muestra el aviso de salida bloqueada")] public float duracionAviso = 6f;
+
+        GUIStyle _centro, _esquina, _alerta, _sombra, _sombraEsquina, _sombraAlerta, _avisoEstilo, _sombraAviso;
+        GameManager _gm;
+        string _aviso;
+        float _avisoHasta;
 
         void Awake()
         {
             if (interactor == null) interactor = GetComponent<InteractorJugador>();
+        }
+
+        void Start()
+        {
+            _gm = GameManager.Instance;
+            if (_gm != null) _gm.OnSalidaBloqueada += AlBloquearse;
+        }
+
+        void OnDestroy()
+        {
+            if (_gm != null) _gm.OnSalidaBloqueada -= AlBloquearse;
+        }
+
+        void AlBloquearse(string salida)
+        {
+            string nombre = salida == EdificioFICCT.SalidaPrincipal ? "la salida principal"
+                : salida == EdificioFICCT.SalidaEmergencia ? "la salida de emergencia" : salida;
+            _aviso = $"¡Derrumbe! {char.ToUpper(nombre[0])}{nombre.Substring(1)} está bloqueada";
+            _avisoHasta = Time.unscaledTime + duracionAviso;
         }
 
         void CrearEstilos()
@@ -33,6 +57,10 @@ namespace FICCT.Jugador
             _sombraEsquina.normal.textColor = new Color(0, 0, 0, 0.7f);
             _sombraAlerta = new GUIStyle(_alerta);
             _sombraAlerta.normal.textColor = new Color(0, 0, 0, 0.7f);
+            _avisoEstilo = new GUIStyle(_centro) { fontSize = 30 };
+            _avisoEstilo.normal.textColor = new Color(1f, 0.55f, 0.1f);
+            _sombraAviso = new GUIStyle(_avisoEstilo);
+            _sombraAviso.normal.textColor = new Color(0, 0, 0, 0.8f);
         }
 
         void OnGUI()
@@ -74,6 +102,33 @@ namespace FICCT.Jugador
             var r = new Rect(16f, 12f, w - 32f, 32f);
             GUI.Label(new Rect(r.x + 1, r.y + 1, r.width, r.height), texto, estilo == _alerta ? _sombraAlerta : _sombraEsquina);
             GUI.Label(r, texto, estilo);
+
+            // Conteo de personas
+            if (gm.Estado != EstadoSimulacro.Normal && (gm.TotalPersonas > 0 || gm.TotalAtrapadas > 0))
+            {
+                string conteo = $"Evacuados {gm.Evacuados}/{gm.TotalPersonas}   ·   Salvados {gm.Salvadas}/{gm.TotalAtrapadas}";
+                int siguen = gm.Estado == EstadoSimulacro.Emergencia ? gm.EscoltasEnCamino : 0;
+                if (siguen > 0) conteo += $"   ·   Te siguen: {siguen}";
+                if (gm.Estado == EstadoSimulacro.Finalizado)
+                {
+                    var res = gm.Resultado;
+                    conteo += $"   ·   No llegaron {res.noLlegaron}   ·   Sin rescatar {res.atrapadasSinRescatar}";
+                }
+                var rc = new Rect(16f, 42f, w - 32f, 28f);
+                GUI.Label(new Rect(rc.x + 1, rc.y + 1, rc.width, rc.height), conteo, _sombraEsquina);
+                GUI.Label(rc, conteo, _esquina);
+            }
+            if (gm.Estado == EstadoSimulacro.Emergencia && gm.EsperandoConteo)
+                Sombreado(new Rect(0, h * 0.3f, w, 30f),
+                    $"Esperando a los que vienen detrás… ({Mathf.CeilToInt(gm.esperaMaximaConteo - gm.SegundosEsperandoConteo)} s)", _centro);
+
+            // Aviso grande (derrumbe)
+            if (_aviso != null && Time.unscaledTime < _avisoHasta)
+            {
+                var ra = new Rect(0, h * 0.2f, w, 40f);
+                GUI.Label(new Rect(ra.x + 2, ra.y + 2, ra.width, ra.height), _aviso, _sombraAviso);
+                GUI.Label(ra, _aviso, _avisoEstilo);
+            }
 
             if (Cursor.lockState != CursorLockMode.Locked)
                 GUI.Label(new Rect(16f, h - 36f, w, 30f), "Cursor libre: haz clic en la vista para volver a controlar", _esquina);

@@ -123,5 +123,25 @@ namespace FICCT.Core
             zona = new Bounds(new Vector3(b.center.x, b.min.y + alto / 2f - 0.5f, b.center.z), new Vector3(b.size.x, alto, b.size.z));
             return true;
         }
+
+        /// <summary>Huella del edificio (la plataforma de la PB, "Plataforma_PB"): sirve para saber si alguien ya salió.</summary>
+        public static bool TryHuellaEdificio(out Bounds huella)
+        {
+            huella = default;
+            var lista = BuscarPorPrefijo("Plataforma_PB");
+            var rend = lista.Count > 0 ? lista[0].GetComponent<Renderer>() : null;
+            if (rend == null) return false;
+            huella = rend.bounds;
+            return true;
+        }
+
+        /// <summary>Prefijo de piso de una sala ("PB", "P1"... "P4"); null si no es de un piso (salidas, punto de encuentro).</summary>
+        public static string PisoDeSala(string sala)
+        {
+            int i = sala != null ? sala.IndexOf('_') : -1;
+            if (i <= 0) return null;
+            var p = sala.Substring(0, i);
+            return p == "PB" || (p.Length == 2 && p[0] == 'P' && char.IsDigit(p[1])) ? p : null;
+        }
     }
 }

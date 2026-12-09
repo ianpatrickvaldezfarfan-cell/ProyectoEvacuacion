@@ -17,6 +17,7 @@ namespace FICCT.Jugador
         public string TextoActual => Actual != null ? "E - " + Actual.TextoInteraccion : null;
 
         JugadorFPS _jugador;
+        readonly RaycastHit[] _hits = new RaycastHit[16];
 
         void Awake() => _jugador = GetComponent<JugadorFPS>();
 
@@ -27,14 +28,26 @@ namespace FICCT.Jugador
                 Actual.Interactuar(gameObject);
         }
 
+        static readonly System.Collections.Generic.IComparer<RaycastHit> ComparadorDistancia =
+            System.Collections.Generic.Comparer<RaycastHit>.Create((a, b) => a.distance.CompareTo(b.distance));
+
         IInteractable Detectar()
         {
             var cam = _jugador.camara;
             if (cam == null) return null;
-            if (!Physics.Raycast(cam.position, cam.forward, out var hit, distancia, capas, QueryTriggerInteraction.Collide)) return null;
-            if (hit.collider.transform.IsChildOf(transform)) return null;
-            var i = hit.collider.GetComponentInParent<IInteractable>();
-            return i != null && i.PuedeInteractuar ? i : null;
+            // Todos los impactos ordenados: se ignora el propio jugador (al mirar muy abajo el rayo toca su
+            // CharacterController) y los triggers que no son interactuables; un sólido no interactuable tapa.
+            int n = Physics.RaycastNonAlloc(cam.position, cam.forward, _hits, distancia, capas, QueryTriggerInteraction.Collide);
+            System.Array.Sort(_hits, 0, n, ComparadorDistancia);
+            for (int k = 0; k < n; k++)
+            {
+                var col = _hits[k].collider;
+                if (col.transform.IsChildOf(transform)) continue;
+                var i = col.GetComponentInParent<IInteractable>();
+                if (i != null && i.PuedeInteractuar) return i;
+                if (!col.isTrigger) return null;
+            }
+            return null;
         }
     }
 }

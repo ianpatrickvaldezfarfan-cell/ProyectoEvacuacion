@@ -3598,6 +3598,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::FICCT.Jugador.HUDJugador
   interactor: {fileID: 0}
+  duracionAviso: 6
 --- !u!114 &19310800
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -57362,6 +57363,7 @@ MonoBehaviour:
   iniciarAutomaticamente: 1
   segundosHastaEmergencia: 60
   tiempoLimiteEvacuacion: 0
+  esperaMaximaConteo: 15
 --- !u!1 &335380691
 GameObject:
   m_ObjectHideFlags: 0
@@ -208825,6 +208827,8 @@ Transform:
   - {fileID: 1255991572}
   - {fileID: 19310798}
   - {fileID: 2125695022}
+  - {fileID: 1435531156}
+  - {fileID: 1749066422}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &1241755148
@@ -241153,6 +241157,139 @@ MeshFilter:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1435448412}
   m_Mesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}
+--- !u!1 &1435531155
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1435531156}
+  - component: {fileID: 1435531157}
+  m_Layer: 0
+  m_Name: NPCs
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1435531156
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1435531155}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 1241020733}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1435531157
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1435531155}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: cf039a0eee99a154cb74204eccf5ae37, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FICCT.NPC.GestorNPCs
+  grupos:
+  - sala: PB_Biblioteca
+    rol: 0
+    cantidad: 3
+  - sala: PB_Hall_Entrada
+    rol: 0
+    cantidad: 1
+  - sala: PB_Centro_Sistemas
+    rol: 0
+    cantidad: 1
+  - sala: PB_Tienda
+    rol: 0
+    cantidad: 1
+  - sala: P1_Aula_11
+    rol: 0
+    cantidad: 1
+  - sala: P1_Aula_13
+    rol: 0
+    cantidad: 1
+  - sala: P1_Aula_15
+    rol: 0
+    cantidad: 1
+  - sala: P1_Oficina_CPD
+    rol: 0
+    cantidad: 1
+  - sala: P1_Espacio_Estudio
+    rol: 0
+    cantidad: 1
+  - sala: P2_Aula_21
+    rol: 0
+    cantidad: 1
+  - sala: P2_Aula_22
+    rol: 0
+    cantidad: 1
+  - sala: P2_Aula_24
+    rol: 0
+    cantidad: 1
+  - sala: P2_Aula_26
+    rol: 0
+    cantidad: 1
+  - sala: P2_Decanato
+    rol: 0
+    cantidad: 1
+  - sala: P3_Aula_31
+    rol: 0
+    cantidad: 1
+  - sala: P3_Aula_33
+    rol: 0
+    cantidad: 1
+  - sala: P3_Aula_35
+    rol: 0
+    cantidad: 1
+  - sala: P3_Aula_Pequena_A
+    rol: 0
+    cantidad: 1
+  - sala: P3_Direccion_Carrera
+    rol: 0
+    cantidad: 1
+  - sala: P4_Lab_41
+    rol: 0
+    cantidad: 1
+  - sala: P4_Lab_43
+    rol: 0
+    cantidad: 1
+  - sala: P4_Lab_45
+    rol: 0
+    cantidad: 1
+  - sala: P4_Auditorio
+    rol: 0
+    cantidad: 2
+  - sala: P2_Aula_25
+    rol: 1
+    cantidad: 1
+  - sala: P3_Bano_Hombres
+    rol: 2
+    cantidad: 1
+  - sala: P4_Lab_44
+    rol: 2
+    cantidad: 1
+  - sala: PB_Biblioteca
+    rol: 2
+    cantidad: 1
+  semilla: 0
+  velocidadRutina: {x: 1.1, y: 1.5}
+  velocidadEvacuacion: {x: 1.4, y: 3}
+  retrasoReaccion: {x: 0.5, y: 7}
+  probRutaCorta: 0.7
+  velocidadSiguiendo: 3.6
+  velocidadSiguiendoHerido: 2.4
 --- !u!1 &1436174529
 GameObject:
   m_ObjectHideFlags: 0
@@ -294818,6 +294955,57 @@ MeshFilter:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1748867850}
   m_Mesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}
+--- !u!1 &1749066421
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1749066422}
+  - component: {fileID: 1749066423}
+  m_Layer: 0
+  m_Name: RutaBloqueada
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1749066422
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1749066421}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 1241020733}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1749066423
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1749066421}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 35797d744ca8f1f439dbd0bd50b74115, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FICCT.Emergencia.BloqueoSalida
+  activo: 1
+  segundosTrasEmergencia: 45
+  salida: Salida_Principal
+  cantidadEscombros: 16
+  anchoBloqueo: 4.4
+  profundidadBloqueo: 3.2
+  segundosFisica: 3
 --- !u!1 &1749684627
 GameObject:
   m_ObjectHideFlags: 0
