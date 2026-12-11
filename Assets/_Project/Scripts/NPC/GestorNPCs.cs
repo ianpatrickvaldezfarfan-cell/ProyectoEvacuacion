@@ -35,6 +35,13 @@ namespace FICCT.NPC
         public Vector2 retrasoReaccion = new Vector2(0.5f, 7f);
         [Range(0, 1)] public float probRutaCorta = 0.7f;
         public float velocidadSiguiendo = 3.6f;
+
+        [Header("Salida preferida de cada persona (se reparte en estas proporciones)")]
+        [Min(0)] public float preferenciaPrincipal = 0.40f;
+        [Min(0)] public float preferenciaLateral = 0.35f;
+        [Min(0)] public float preferenciaEmergencia = 0.25f;
+        [Tooltip("Fracción de personas cuya preferencia se sortea al azar (con los mismos pesos) en vez de seguir el reparto exacto")]
+        [Range(0, 1)] public float azarPreferencia = 0.15f;
         public float velocidadSiguiendoHerido = 2.4f;
 
         [Header("Marcadores (TextMeshPro con depth test)")]
@@ -128,7 +135,52 @@ namespace FICCT.NPC
                     if (p != null) Personas.Add(p);
                 }
             }
+            AsignarSalidasPreferidas();
             Debug.Log($"[GestorNPCs] {Personas.Count} personas creadas.");
+        }
+
+        /// <summary>
+        /// Cada persona tiene una salida "de siempre": se reparten según las proporciones (principal / lateral de la galería /
+        /// emergencia del fondo) entre las personas mezcladas al azar, y a una fracción se le sortea con los mismos pesos.
+        /// </summary>
+        void AsignarSalidasPreferidas()
+        {
+            var salidas = new[] { EdificioFICCT.SalidaPrincipal, EdificioFICCT.SalidaLateral, EdificioFICCT.SalidaEmergencia };
+            var pesos = new[] { preferenciaPrincipal, preferenciaLateral, preferenciaEmergencia };
+            float total = pesos[0] + pesos[1] + pesos[2];
+            if (total <= 0f) return;
+            var gente = Personas.FindAll(p => p.rol == RolNPC.Normal);
+            int n = gente.Count;
+            // Cupos por el método del mayor resto
+            var cupos = new int[3];
+            var restos = new float[3];
+            int asignados = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                float exacto = n * pesos[i] / total;
+                cupos[i] = Mathf.FloorToInt(exacto);
+                restos[i] = exacto - cupos[i];
+                asignados += cupos[i];
+            }
+            for (; asignados < n; asignados++)
+            {
+                int k = 0;
+                for (int i = 1; i < 3; i++) if (restos[i] > restos[k]) k = i;
+                cupos[k]++; restos[k] = -1f;
+            }
+            var lista = new List<string>(n);
+            for (int i = 0; i < 3; i++) for (int c = 0; c < cupos[i]; c++) lista.Add(salidas[i]);
+            for (int i = lista.Count - 1; i > 0; i--) { int j = Random.Range(0, i + 1); (lista[i], lista[j]) = (lista[j], lista[i]); }
+            for (int i = 0; i < n; i++)
+            {
+                string s = lista[i];
+                if (Random.value < azarPreferencia)
+                {
+                    float r = Random.value * total;
+                    s = r < pesos[0] ? salidas[0] : r < pesos[0] + pesos[1] ? salidas[1] : salidas[2];
+                }
+                gente[i].SalidaPreferida = s;
+            }
         }
 
         PersonaNPC Crear(int indice, GrupoNPC g, Vector3 posicion)

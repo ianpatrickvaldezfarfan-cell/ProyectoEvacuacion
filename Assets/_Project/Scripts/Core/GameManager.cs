@@ -26,6 +26,7 @@ namespace FICCT.Core
         public int desorientadosGuiados;   // desorientados que el jugador guió y llegaron
         public int redirigidos;            // NPCs que cambiaron de salida por la ruta bloqueada
         public List<string> salidasBloqueadas;
+        public Dictionary<string, int> personasPorSalida; // cuántas personas (NPCs) salieron por cada salida
         public int fuegosIniciados;        // focos de fuego que llegaron a encenderse
         public int fuegosApagados;         // apagados con el extintor
         public int puertasCerradasHumo;    // misión: puertas cerradas para frenar el humo
@@ -274,6 +275,19 @@ namespace FICCT.Core
         /// <summary>Un NPC cambió de salida porque la suya quedó bloqueada.</summary>
         public void NotificarRedireccion() { if (Estado == EstadoSimulacro.Emergencia) Redirigidos++; }
 
+        readonly Dictionary<string, int> _usoSalidas = new Dictionary<string, int>();
+
+        /// <summary>Personas que salieron del edificio por cada salida durante la emergencia.</summary>
+        public IReadOnlyDictionary<string, int> PersonasPorSalida => _usoSalidas;
+
+        /// <summary>Una persona salió del edificio por 'salida'.</summary>
+        public void RegistrarSalidaUsada(string salida)
+        {
+            if (Estado != EstadoSimulacro.Emergencia || string.IsNullOrEmpty(salida)) return;
+            _usoSalidas.TryGetValue(salida, out int n);
+            _usoSalidas[salida] = n + 1;
+        }
+
         /// <summary>Marca/desmarca a un NPC que sigue al jugador.</summary>
         public void RegistrarEscolta(Object quien, bool activa)
         {
@@ -331,6 +345,7 @@ namespace FICCT.Core
             desorientadosGuiados = DesorientadosGuiados,
             redirigidos = Redirigidos,
             salidasBloqueadas = new List<string>(_bloqueadas),
+            personasPorSalida = new Dictionary<string, int>(_usoSalidas),
             fuegosIniciados = FuegosIniciados,
             fuegosApagados = FuegosApagados,
             puertasCerradasHumo = PuertasCerradasHumo,

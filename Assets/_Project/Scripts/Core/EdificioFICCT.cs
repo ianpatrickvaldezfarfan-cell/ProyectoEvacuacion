@@ -26,6 +26,26 @@ namespace FICCT.Core
         public static readonly string[] Salidas = { SalidaPrincipal, SalidaLateral, SalidaEmergencia };
 
         /// <summary>Nombre legible de una salida ("la salida principal"...).</summary>
+        /// <summary>Nombre para títulos y la pantalla de resultados.</summary>
+        public static string TituloSalida(string salida) =>
+            salida == SalidaPrincipal ? "Salida principal" :
+            salida == SalidaEmergencia ? "Salida de emergencia (fondo)" :
+            salida == SalidaLateral ? "Salida lateral (galería)" : salida;
+
+        /// <summary>La salida cuyos puntos de llegada (afuera) están más cerca de 'p' (null si no hay edificio).</summary>
+        public static string SalidaMasCercana(Vector3 p)
+        {
+            string mejor = null;
+            float min = float.PositiveInfinity;
+            foreach (var s in Salidas)
+                foreach (var d in Destinos(s))
+                {
+                    var v = d.position - p; v.y = 0f;
+                    if (v.sqrMagnitude < min) { min = v.sqrMagnitude; mejor = s; }
+                }
+            return mejor;
+        }
+
         public static string NombreSalida(string salida) =>
             salida == SalidaPrincipal ? "la salida principal" :
             salida == SalidaEmergencia ? "la salida de emergencia" :

@@ -43,14 +43,18 @@ namespace FICCT.NPC
         /// <summary>El marcador está activo y lo bastante cerca para verse.</summary>
         public bool IndicadorVisible { get; private set; }
         [Tooltip("Segundos que tarda en reaccionar a la alarma")] public float retrasoReaccion = 2f;
-        [Tooltip("Probabilidad de elegir la salida con la ruta más corta (si no, la otra)")]
+        [Tooltip("Si su salida preferida no sirve: probabilidad de elegir la salida con la ruta más corta (si no, la segunda)")]
         [Range(0, 1)] public float probRutaCorta = 0.7f;
         public Vector2 esperaEnDestino = new Vector2(3f, 9f);
         [Range(0, 1)] public float probCambiarPiso = 0.1f;
 
         public EstadoNPC Estado { get; private set; } = EstadoNPC.Rutina;
-        /// <summary>Salida elegida al evacuar (Salida_Principal / Salida_Emergencia), null si aún no eligió.</summary>
+        /// <summary>La salida que esta persona suele usar (la asigna GestorNPCs). Solo la cambia si se bloquea o el fuego le corta el paso.</summary>
+        public string SalidaPreferida { get; set; }
+        /// <summary>Salida hacia la que evacúa ahora (Salida_Principal / _Lateral / _Emergencia), null si aún no eligió.</summary>
         public string SalidaElegida { get; private set; }
+        /// <summary>Salida por la que realmente salió del edificio (null si no salió o ya estaba afuera).</summary>
+        public string SalidaUsada { get; private set; }
         public bool Salio { get; private set; }
         public bool Llego { get; private set; }
         public bool Redirigido { get; private set; }
@@ -295,22 +299,29 @@ namespace FICCT.NPC
                 if (Fuera() || (_agente.hasPath && !_agente.pathPending && _agente.pathStatus == NavMeshPathStatus.PathComplete
                                  && _agente.remainingDistance < 1.0f))
                 {
-                    Salio = true;
+                    MarcarSalida();
                     IrAlPuntoEncuentro();
                     return;
                 }
-                // Si la ruta se volvió imposible (p. ej. un derrumbe), cambia de salida.
+                // Si la ruta quedó incompleta, comprueba si el fuego de verdad le cortó el paso (tras un recorte del
+                // NavMesh el estado del agente puede ir atrasado): solo entonces cambia de salida.
                 _timerRuta -= dt;
                 if (_timerRuta <= 0f)
                 {
                     _timerRuta = 1f;
                     if (!_agente.pathPending && _agente.pathStatus != NavMeshPathStatus.PathComplete)
                     {
-                        var otra = OtraSalida(SalidaElegida);
-                        if (otra != null)
+                        if (SalidaAlcanzable(SalidaElegida)) RutaSincrona();
+                        else
                         {
-                            SalidaElegida = otra;
-                            IrASalida();
+                            var otra = OtraSalida(SalidaElegida);
+                            if (otra != null)
+                            {
+                                SalidaElegida = otra;
+                                Redirigido = true;
+                                _gm?.NotificarRedireccion();
+                                IrASalida();
+                            }
                         }
                     }
                 }
@@ -350,6 +361,8 @@ namespace FICCT.NPC
 
         string ElegirSalida()
         {
+            // La de siempre, si no está bloqueada y se puede llegar.
+            if (SalidaPreferida != null && !SalidaBloqueadaPor(SalidaPreferida) && SalidaAlcanzable(SalidaPreferida)) return SalidaPreferida;
             var opciones = SalidasPorDistancia();
             if (opciones.Count == 0) return null;
             if (float.IsInfinity(opciones[0].largo)) return opciones[Random.Range(0, opciones.Count)].salida;
@@ -533,7 +546,7 @@ namespace FICCT.NPC
             {
                 // Ya fuera del edificio: va solo al punto de encuentro.
                 Estado = EstadoNPC.Evacuando;
-                Salio = true;
+                MarcarSalida();
                 _agente.speed = Mathf.Max(velocidadSiguiendo * 0.85f, 1.5f);
                 _agente.stoppingDistance = 0.3f;
                 IrAlPuntoEncuentro();
@@ -613,7 +626,8 @@ namespace FICCT.NPC
         float LargoRuta(Vector3 destino)
         {
             var ruta = new NavMeshPath();
-            if (!_agente.isOnNavMesh || !NavMesh.CalculatePath(transform.position, destino, NavMesh.AllAreas, ruta)
+            if (!_agente.isOnNavMesh || !NavMesh.SamplePosition(transform.position, out var h, 1f, NavMesh.AllAreas)
+                || !NavMesh.CalculatePath(h.position, destino, NavMesh.AllAreas, ruta)
                 || ruta.status != NavMeshPathStatus.PathComplete) return float.PositiveInfinity;
             float l = 0f;
             var c = ruta.corners;
@@ -636,6 +650,22 @@ namespace FICCT.NPC
         }
 
         bool SalidaBloqueadaPor(string s) => _gm != null && _gm.SalidaBloqueada(s);
+
+        bool SalidaAlcanzable(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            var ds = EdificioFICCT.Destinos(s);
+            return ds.Length > 0 && !float.IsInfinity(LargoRuta(ds[0].position));
+        }
+
+        /// <summary>Acaba de salir del edificio: anota por qué salida (la más cercana a donde está) para los resultados.</summary>
+        void MarcarSalida()
+        {
+            if (Salio) return;
+            Salio = true;
+            SalidaUsada = EdificioFICCT.SalidaMasCercana(transform.position) ?? SalidaElegida;
+            _gm?.RegistrarSalidaUsada(SalidaUsada);
+        }
 
         /// <summary>¿Está fuera del edificio? (fuera de la huella de la PB y a nivel del suelo)</summary>
         public bool Fuera()

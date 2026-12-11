@@ -184,6 +184,16 @@ namespace FICCT.UI
             Fila("Desorientado guiado", r.desorientados > 0 ? $"{(r.desorientadosGuiados > 0 ? "SÍ" : "NO")} ({r.desorientadosGuiados}/{r.desorientados})" : "—",
                 r.desorientados > 0 ? r.desorientadosGuiados > 0 : (bool?)null);
 
+            Seccion("Salidas usadas");
+            string porSalida = "";
+            foreach (var s in EdificioFICCT.Salidas)
+            {
+                int n = r.personasPorSalida != null && r.personasPorSalida.TryGetValue(s, out int c) ? c : 0;
+                bool bloqueada = r.salidasBloqueadas != null && r.salidasBloqueadas.Contains(s);
+                Fila(EdificioFICCT.TituloSalida(s) + (bloqueada ? " · bloqueada" : ""), n == 1 ? "1 persona" : $"{n} personas", null);
+                porSalida += $"{(porSalida.Length > 0 ? ", " : "")}{s.Replace("Salida_", "").ToLowerInvariant()} {n}";
+            }
+
             Seccion("Misiones");
             Fila("Alarma activada por ti", r.alarmaManual ? "SÍ" : "NO", r.alarmaManual);
             Fila("Puertas cerradas contra el humo", r.puertasCerradasHumo.ToString(), r.puertasCerradasHumo > 0);
@@ -192,7 +202,7 @@ namespace FICCT.UI
             TextoResumen = $"{TextoVeredicto.text} | {TextoMotivo.text} | tiempo {FormatoTiempo(r.tiempoEvacuacion)} | " +
                            $"evacuados {r.evacuados}/{r.personas} (no llegaron {r.noLlegaron}) | salvadas {r.salvadas}/{r.atrapadas} | " +
                            $"desorientado {r.desorientadosGuiados}/{r.desorientados} | alarma {(r.alarmaManual ? "sí" : "no")} | " +
-                           $"puertas {r.puertasCerradasHumo} | fuegos {r.fuegosApagados}/{r.fuegosIniciados}";
+                           $"puertas {r.puertasCerradasHumo} | fuegos {r.fuegosApagados}/{r.fuegosIniciados} | salidas: {porSalida}";
         }
 
         public static string FormatoTiempo(float s)
@@ -205,7 +215,7 @@ namespace FICCT.UI
         {
             var t = Texto(_filas, "Seccion_" + titulo, titulo.ToUpperInvariant(), 22, Ambar, TextAlignmentOptions.BottomLeft, FontStyles.Bold);
             t.characterSpacing = 4f;
-            Alto(t.gameObject, 40f);
+            Alto(t.gameObject, 34f);
         }
 
         void Fila(string etiqueta, string valor, bool? bien)
@@ -215,7 +225,7 @@ namespace FICCT.UI
             h.childControlWidth = h.childControlHeight = true;
             h.childForceExpandWidth = false;
             h.childForceExpandHeight = true;
-            Alto(fila.gameObject, 34f);
+            Alto(fila.gameObject, 30f);
             var e = Texto(fila, "Etiqueta", etiqueta, 24, Color.white, TextAlignmentOptions.Left, FontStyles.Normal);
             e.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
             var v = Texto(fila, "Valor", valor, 24, bien == null ? Gris : bien.Value ? Verde : Rojo, TextAlignmentOptions.Right, FontStyles.Bold);
@@ -314,8 +324,8 @@ namespace FICCT.UI
             var t = Texto(tarjeta, "Titulo", "RESULTADO DEL SIMULACRO", 24, Gris, TextAlignmentOptions.Center, FontStyles.Bold);
             t.characterSpacing = 6f;
             Alto(t.gameObject, 36f);
-            TextoVeredicto = Texto(tarjeta, "Veredicto", "ÉXITO", 110, Verde, TextAlignmentOptions.Center, FontStyles.Bold);
-            Alto(TextoVeredicto.gameObject, 124f);
+            TextoVeredicto = Texto(tarjeta, "Veredicto", "ÉXITO", 96, Verde, TextAlignmentOptions.Center, FontStyles.Bold);
+            Alto(TextoVeredicto.gameObject, 106f);
             TextoMotivo = Texto(tarjeta, "Motivo", "", 26, Color.white, TextAlignmentOptions.Center, FontStyles.Italic);
             TextoMotivo.textWrappingMode = TextWrappingModes.Normal;
             Alto(TextoMotivo.gameObject, 70f);
