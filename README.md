@@ -22,6 +22,7 @@ NavMesh evacúan por su cuenta.
 1. Descarga [`Simulacro_FICCT_Windows.zip`](https://github.com/ianpatrickvaldezfarfan-cell/ProyectoEvacuacion/releases/download/v1.0/Simulacro_FICCT_Windows.zip) (unos 40 MB) desde la Release.
 2. Descomprímelo. Se crea la carpeta `Simulacro FICCT`.
 3. Abre `Simulacro FICCT.exe`. Requiere Windows 10/11 de 64 bits y no hace falta tener Unity instalado.
+   El juego abre en pantalla completa a la resolución del monitor; **F11** (o **Alt+Enter**) lo pasa a ventana y viceversa.
 
 Si Windows muestra «Windows protegió su PC», pulsa **Más información → Ejecutar de todas formas**. Aparece porque el
 ejecutable no está firmado.
@@ -74,9 +75,14 @@ La build ya compilada está en la sección [Descargar](#descargar). Para generar
 2. Pulsa **Build** y elige `Builds/FICCT_Simulacro/`. La carpeta `Builds/` está en `.gitignore`.
 3. Ejecuta `Simulacro FICCT.exe` (el nombre del producto es «Simulacro FICCT»). No hace falta tener Unity abierto.
 
-Para comprobar que una build arranca sin jugarla, se puede ejecutar
-`"Simulacro FICCT.exe" -screen-fullscreen 0 -captura-inicio inicio.png`. El juego guarda una imagen de su pantalla
-de inicio y se cierra solo.
+La build usa **Fullscreen Window** a la resolución nativa, con *Allow Fullscreen Switch* y ventana redimensionable.
+Unity guarda en el registro de Windows el modo de pantalla de la última ejecución; para que una configuración vieja
+no deje el juego en ventana, la primera ejecución de esta versión fuerza la pantalla completa (`ModoPantalla.cs`).
+
+Para comprobar una build sin jugarla, se puede ejecutar
+`"Simulacro FICCT.exe" -screen-fullscreen 0 -screen-width 1280 -screen-height 720 -verificar-pantallas prueba`.
+El juego guarda capturas de su propio framebuffer (`prueba_inicio.png`, `prueba_hud.png` y `prueba_resultados.png`)
+y se cierra solo. Con `-probar-f11` además alterna la pantalla completa dos veces y lo anota en el log.
 
 ---
 
@@ -92,6 +98,7 @@ de inicio y se cierra solo.
 | **Clic izquierdo** (mantener) | Usar el extintor (con uno en la mano) |
 | **F1** | Iniciar la emergencia de inmediato (si no, empieza sola a los 60 s) |
 | **Esc** | Liberar el cursor. Un clic en la vista lo vuelve a capturar |
+| **F11** o **Alt+Enter** | Alternar entre pantalla completa y ventana |
 
 También funciona con mando: stick izquierdo para moverse, botón oeste para interactuar y botón este para agacharse.
 
@@ -201,12 +208,13 @@ nombre** en tiempo de ejecución, a través de `EdificioFICCT`. Así, regenerar 
 | `Editor/GameplaySetup.cs` | Crea la raíz `Gameplay` con todos sus sistemas y la ambientación de anochecer |
 | `Editor/GeneradorSenales.cs` | Dibuja por código las texturas de las señales «SALIDA» con flecha |
 | `Core/GameManager.cs` | Lleva los estados Normal → Emergencia → Finalizado, el temporizador y los eventos C#. Cuenta evacuados, salvados, redirigidos, salidas usadas y misiones, y calcula el resultado |
+| `Core/ModoPantalla.cs` | Tecla F11 para alternar pantalla completa y ventana, y pantalla completa forzada en la primera ejecución de la build |
 | `Core/EdificioFICCT.cs` | Da acceso por nombre a salas, Destinos, salidas y punto de encuentro |
 | `Player/JugadorFPS.cs` | Movimiento en primera persona con CharacterController y el nuevo Input System |
 | `Player/InteractorJugador.cs` | Lanza un raycast desde la mira y muestra «E - …» al apuntar a algo con lo que se puede interactuar |
 | `Player/SaludJugador.cs` | Lleva la vida del jugador. Al llegar a 0, el jugador cae y la partida termina en fracaso |
 | `Player/ExtintorJugador.cs` | Gestiona el extintor en mano: el chorro de partículas, el SphereCast y la carga |
-| `Player/HUDJugador.cs` / `ObjetivosJugador.cs` | El HUD (IMGUI) muestra la mira, la vida, la carga, los avisos y el oscurecimiento por humo. `ObjetivosJugador` calcula el objetivo actual |
+| `Player/HUDJugador.cs` / `ObjetivosJugador.cs` | El HUD (IMGUI, escalado según la resolución) muestra la mira, la vida, la carga, los avisos y el oscurecimiento por humo. `ObjetivosJugador` calcula el objetivo actual |
 | `NPC/GestorNPCs.cs` | Crea a las personas, reparte velocidades y retrasos, y asigna la salida preferida |
 | `NPC/PersonaNPC.cs` | Máquina de estados de cada persona: rutina, evacuación, desorientada, atrapada y siguiendo al jugador. Recalcula la ruta cuando hay bloqueos |
 | `NPC/VozAyuda.cs` / `SintetizadorVoz.cs` | Generan una voz «¡Ayuda!» por síntesis de formantes y la reproducen en 3D con oclusión |
@@ -217,7 +225,8 @@ nombre** en tiempo de ejecución, a través de `EdificioFICCT`. Así, regenerar 
 | `Emergencia/SenalSalida.cs` / `SistemaSenalizacion.cs` | Cambian el estado de las señales del Shader Graph con un MaterialPropertyBlock |
 | `Emergencia/SistemaIluminacion.cs` | Corta las luces normales, enciende las de emergencia y ajusta la luz ambiente |
 | `Interaccion/PuertaInteractiva.cs` | Abre y cierra puertas con **E**. Las puertas cerradas frenan el humo |
-| `UI/PantallasSimulacro.cs` | Construye por código las pantallas de inicio y de resultados en uGUI |
+| `UI/PantallasSimulacro.cs` | Construye por código las pantallas de inicio y de resultados en uGUI (referencia 1920x1080, se adapta a resoluciones menores) |
+| `UI/VerificacionBuild.cs` | Solo con `-verificar-pantallas`: recorre inicio, HUD y resultados en la build, guarda capturas y cierra el juego |
 
 ---
 

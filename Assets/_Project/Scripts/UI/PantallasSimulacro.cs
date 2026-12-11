@@ -81,27 +81,6 @@ namespace FICCT.UI
             _saltarInicio = false;
             if (portada) Mostrar(Pantalla.Inicio);
             else Mostrar(Pantalla.Ninguna);
-
-            // Verificación de la build: "-captura-inicio <archivo.png>" guarda una imagen de la pantalla del juego al
-            // arrancar y lo cierra (no se usa al jugar normalmente).
-            string captura = ArgumentoLinea("-captura-inicio");
-            if (captura != null) StartCoroutine(CapturarInicioYSalir(captura));
-        }
-
-        static string ArgumentoLinea(string nombre)
-        {
-            var args = System.Environment.GetCommandLineArgs();
-            for (int i = 0; i < args.Length - 1; i++) if (args[i] == nombre) return args[i + 1];
-            return null;
-        }
-
-        IEnumerator CapturarInicioYSalir(string ruta)
-        {
-            yield return new WaitForSecondsRealtime(4f);
-            Debug.Log($"[PantallasSimulacro] Verificación de la build: pantalla {Actual}, captura en {ruta}");
-            ScreenCapture.CaptureScreenshot(ruta);
-            yield return new WaitForSecondsRealtime(2f);
-            Application.Quit();
         }
 
         void OnDestroy()
@@ -281,7 +260,9 @@ namespace FICCT.UI
             var escalador = goC.AddComponent<CanvasScaler>();
             escalador.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             escalador.referenceResolution = new Vector2(1920f, 1080f);
-            escalador.matchWidthOrHeight = 0.5f;
+            // Expand: el lienzo siempre contiene entera el área de referencia (1920x1080), así las tarjetas de inicio y
+            // de resultados entran en 16:9, 16:10, 4:3 o ultrapanorámica y en cualquier resolución.
+            escalador.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
             goC.AddComponent<GraphicRaycaster>();
 
             _inicio = ConstruirInicio(goC.transform);
@@ -322,6 +303,7 @@ namespace FICCT.UI
                 { "Clic izquierdo (mantener)", "Usar el extintor" },
                 { "F1", "Iniciar la emergencia ya" },
                 { "Esc", "Liberar el cursor" },
+                { "F11 / Alt+Enter", "Pantalla completa o ventana" },
             };
             var lista = Nodo("Controles", tarjeta);
             var v = lista.gameObject.AddComponent<VerticalLayoutGroup>();

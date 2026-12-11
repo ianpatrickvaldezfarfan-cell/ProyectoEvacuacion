@@ -9,6 +9,8 @@ namespace FICCT.Jugador
     /// HUD con IMGUI (sin assets): mira, texto "E - ..." al apuntar a algo interactuable, aviso de la mira
     /// (p. ej. fuego demasiado grande), estado del simulacro, contadores, barra de vida, carga del extintor,
     /// oscurecimiento por humo, destello de daño y avisos grandes (derrumbe, incendio, puerta cerrada...).
+    /// Escala con la resolución: el diseño está en una pantalla "virtual" (Screen / escala) y al dibujar se pasa a
+    /// píxeles; las fuentes se escalan aparte para que el texto siga nítido (GUI.matrix lo emborronaría).
     /// </summary>
     public class HUDJugador : MonoBehaviour
     {
@@ -23,6 +25,13 @@ namespace FICCT.Jugador
         ExtintorJugador _ext;
         string _aviso;
         float _avisoHasta;
+
+        static float _escala = 1f;
+        float _escalaEstilos = -1f;
+        readonly List<(GUIStyle estilo, int tamBase)> _estilosBase = new List<(GUIStyle, int)>();
+
+        /// <summary>Escala del HUD: 1 con 940 px de alto (≈1.15 en 1920x1080, ≈0.77 en 1280x720), entre 0.6 y 3.</summary>
+        public static float EscalaPara(int ancho, int alto) => Mathf.Clamp(Mathf.Min(alto / 940f, ancho / 1670f), 0.6f, 3f);
 
         void Awake()
         {
@@ -95,7 +104,22 @@ namespace FICCT.Jugador
             _objPrincipal = new GUIStyle(_esquina) { fontSize = 18, wordWrap = true };
             _objPrincipal.normal.textColor = Color.white;
             _objTarea = new GUIStyle(_chico) { fontSize = 14, fontStyle = FontStyle.Normal, wordWrap = true };
+            foreach (var e in new[] { _centro, _esquina, _alerta, _sombra, _sombraEsquina, _sombraAlerta, _avisoEstilo, _sombraAviso, _miraAviso,
+                                       _chico, _chicoOscuro, _grande, _objTitulo, _objPrincipal, _objTarea })
+                _estilosBase.Add((e, e.fontSize));
         }
+
+        void AplicarEscala()
+        {
+            _escala = EscalaPara(Screen.width, Screen.height);
+            if (Mathf.Approximately(_escala, _escalaEstilos)) return;
+            _escalaEstilos = _escala;
+            foreach (var (e, tam) in _estilosBase) e.fontSize = Mathf.Max(8, Mathf.RoundToInt(tam * _escala));
+            _objHasta = -1f; // recalcula el alto del objetivo con la fuente nueva
+        }
+
+        static Rect Px(Rect r) => new Rect(r.x * _escala, r.y * _escala, r.width * _escala, r.height * _escala);
+        static void Etiqueta(Rect r, string texto, GUIStyle estilo) => GUI.Label(Px(r), texto, estilo);
 
         static float AnchoObjetivos(float w) => Mathf.Clamp(w * 0.3f, 280f, 400f);
 
@@ -119,7 +143,7 @@ namespace FICCT.Jugador
                 _objLineas.Clear();
                 if (_objTexto != null)
                 {
-                    _objAltoPrincipal = _objPrincipal.CalcHeight(new GUIContent(_objTexto), ancho - 2 * x0);
+                    _objAltoPrincipal = _objPrincipal.CalcHeight(new GUIContent(_objTexto), (ancho - 2 * x0) * _escala) / _escala;
                     foreach (var t in ObjetivosJugador.Tareas(gm, _ext)) _objLineas.Add(((t.Hecha ? "■  " : "□  ") + t.Texto, t.Hecha));
                 }
             }
@@ -128,13 +152,13 @@ namespace FICCT.Jugador
             float hp = _objAltoPrincipal;
             float alto = 28f + hp + 8f + _objLineas.Count * interlinea + 8f;
             Rellenar(new Rect(x, y, ancho, alto), new Color(0f, 0f, 0f, 0.5f));
-            GUI.Label(new Rect(x + x0, y + 6f, ancho, 20f), "OBJETIVO", _objTitulo);
-            GUI.Label(new Rect(x + x0, y + 24f, ancho - 2 * x0, hp), _objTexto, _objPrincipal);
+            Etiqueta(new Rect(x + x0, y + 6f, ancho, 20f), "OBJETIVO", _objTitulo);
+            Etiqueta(new Rect(x + x0, y + 24f, ancho - 2 * x0, hp), _objTexto, _objPrincipal);
             float ty = y + 24f + hp + 8f;
             foreach (var (texto, hecha) in _objLineas)
             {
                 _objTarea.normal.textColor = hecha ? new Color(0.45f, 0.95f, 0.5f) : new Color(0.88f, 0.9f, 0.92f);
-                GUI.Label(new Rect(x + x0, ty, ancho - 2 * x0, interlinea), texto, _objTarea);
+                Etiqueta(new Rect(x + x0, ty, ancho - 2 * x0, interlinea), texto, _objTarea);
                 ty += interlinea;
             }
         }
@@ -143,7 +167,8 @@ namespace FICCT.Jugador
         {
             if (Event.current.type != EventType.Repaint) return; // solo dibuja: no hay controles que reciban eventos
             CrearEstilos();
-            float w = Screen.width, h = Screen.height;
+            AplicarEscala();
+            float w = Screen.width / _escala, h = Screen.height / _escala;
             var gm = GameManager.Instance;
             var humo = GestorHumo.Instance;
             if (_ext == null) _ext = GetComponent<ExtintorJugador>();
@@ -197,8 +222,8 @@ namespace FICCT.Jugador
             }
             float anchoIzq = w - AnchoObjetivos(w) - 48f;
             var r = new Rect(16f, 12f, anchoIzq, 60f);
-            GUI.Label(new Rect(r.x + 1, r.y + 1, r.width, r.height), texto, estilo == _alerta ? _sombraAlerta : _sombraEsquina);
-            GUI.Label(r, texto, estilo);
+            Etiqueta(new Rect(r.x + 1, r.y + 1, r.width, r.height), texto, estilo == _alerta ? _sombraAlerta : _sombraEsquina);
+            Etiqueta(r, texto, estilo);
 
             // Conteo de personas y fuegos
             if (gm.Estado != EstadoSimulacro.Normal)
@@ -214,8 +239,8 @@ namespace FICCT.Jugador
                     conteo += $"   ·   No llegaron {res.noLlegaron}   ·   Sin rescatar {res.atrapadasSinRescatar}";
                 }
                 var rc = new Rect(16f, 42f, anchoIzq, 28f);
-                GUI.Label(new Rect(rc.x + 1, rc.y + 1, rc.width, rc.height), conteo, _sombraEsquina);
-                GUI.Label(rc, conteo, _esquina);
+                Etiqueta(new Rect(rc.x + 1, rc.y + 1, rc.width, rc.height), conteo, _sombraEsquina);
+                Etiqueta(rc, conteo, _esquina);
             }
             if (gm.Estado == EstadoSimulacro.Emergencia && gm.EsperandoConteo)
                 Sombreado(new Rect(0, h * 0.3f, w, 30f),
@@ -226,8 +251,8 @@ namespace FICCT.Jugador
             if (aviso != null)
             {
                 var ra = new Rect(0, h * 0.2f, w, 40f);
-                GUI.Label(new Rect(ra.x + 2, ra.y + 2, ra.width, ra.height), aviso, _sombraAviso);
-                GUI.Label(ra, aviso, _avisoEstilo);
+                Etiqueta(new Rect(ra.x + 2, ra.y + 2, ra.width, ra.height), aviso, _sombraAviso);
+                Etiqueta(ra, aviso, _avisoEstilo);
             }
 
             // Muerte
@@ -246,9 +271,9 @@ namespace FICCT.Jugador
                 var c = f > 0.5f ? Color.Lerp(new Color(1f, 0.8f, 0.1f), new Color(0.2f, 0.85f, 0.3f), (f - 0.5f) * 2f)
                                  : Color.Lerp(new Color(0.9f, 0.1f, 0.1f), new Color(1f, 0.8f, 0.1f), f * 2f);
                 Rellenar(new Rect(bx, by, bw * f, bh), c);
-                GUI.Label(new Rect(bx + 6, by - 2, bw, bh + 4), $"Vida {Mathf.CeilToInt(_salud.Vida)}", _chico);
+                Etiqueta(new Rect(bx + 6, by - 2, bw, bh + 4), $"Vida {Mathf.CeilToInt(_salud.Vida)}", _chico);
                 if (humo != null && humo.DensidadJugador > 0.05f && !_salud.Muerto)
-                    GUI.Label(new Rect(bx + bw + 12, by - 2, 420, bh + 4),
+                    Etiqueta(new Rect(bx + bw + 12, by - 2, 420, bh + 4),
                         humo.ExposicionJugador > 0.15f ? "¡Humo! Agáchate (C) y sal de aquí" : "Hay humo en el ambiente", _chico);
             }
             if (_ext != null && _ext.Tiene)
@@ -256,25 +281,25 @@ namespace FICCT.Jugador
                 float y2 = by + bh + 8f;
                 Rellenar(new Rect(bx - 2, y2 - 2, bw + 4, bh + 4), new Color(0, 0, 0, 0.6f));
                 Rellenar(new Rect(bx, y2, bw * _ext.Carga, bh), new Color(0.85f, 0.9f, 1f, 0.9f));
-                GUI.Label(new Rect(bx + 6, y2 - 2, bw, bh + 4), _ext.Carga > 0f ? $"Extintor {Mathf.RoundToInt(_ext.Carga * 100f)}%" : "Extintor vacío", _ext.Carga > 0.25f ? _chicoOscuro : _chico);
+                Etiqueta(new Rect(bx + 6, y2 - 2, bw, bh + 4), _ext.Carga > 0f ? $"Extintor {Mathf.RoundToInt(_ext.Carga * 100f)}%" : "Extintor vacío", _ext.Carga > 0.25f ? _chicoOscuro : _chico);
             }
 
             if (Cursor.lockState != CursorLockMode.Locked)
-                GUI.Label(new Rect(16f, h - 110f, w, 30f), "Cursor libre: haz clic en la vista para volver a controlar", _esquina);
+                Etiqueta(new Rect(16f, h - 110f, w, 30f), "Cursor libre: haz clic en la vista para volver a controlar", _esquina);
         }
 
         static void Rellenar(Rect r, Color c)
         {
             var prev = GUI.color;
             GUI.color = c;
-            GUI.DrawTexture(r, Texture2D.whiteTexture);
+            GUI.DrawTexture(Px(r), Texture2D.whiteTexture);
             GUI.color = prev;
         }
 
         void Sombreado(Rect r, string t, GUIStyle s)
         {
-            GUI.Label(new Rect(r.x + 1.5f, r.y + 1.5f, r.width, r.height), t, _sombra);
-            GUI.Label(r, t, s);
+            Etiqueta(new Rect(r.x + 1.5f, r.y + 1.5f, r.width, r.height), t, _sombra);
+            Etiqueta(r, t, s);
         }
 
         static string Formato(float s) => $"{(int)(s / 60f):00}:{s % 60f:00.0}";
