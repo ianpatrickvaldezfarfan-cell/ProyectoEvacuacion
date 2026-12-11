@@ -15,6 +15,17 @@ NavMesh evacúan por su cuenta.
 
 ---
 
+## Video de demostración
+
+**[Ver en YouTube](https://youtu.be/oS5b7jJJ_Y0)**: partida completa con rutina, alarma, extintor, rescates, humo,
+derrumbe y pantalla de resultados.
+
+## Informe
+
+El informe del proyecto está en [Docs/Informe_Simulacro_FICCT.pdf](Docs/Informe_Simulacro_FICCT.pdf).
+
+---
+
 ## Descargar
 
 **[Release v1.0 — Simulacro FICCT para Windows](https://github.com/ianpatrickvaldezfarfan-cell/ProyectoEvacuacion/releases/tag/v1.0)**
@@ -172,7 +183,7 @@ Todas las rutas son relativas a `Assets/_Project/`. La escena es [`Scenes/FICCT.
 | **Entregable** | Repositorio Git con historial de avance | Este repositorio | Cada etapa está en su propio commit, desde el edificio hasta las misiones (`git log`) |
 | **Entregable** | Ejecutable sin abrir Unity | [Release v1.0](https://github.com/ianpatrickvaldezfarfan-cell/ProyectoEvacuacion/releases/tag/v1.0): `Simulacro_FICCT_Windows.zip` | Es una build de Windows x64 con `Simulacro FICCT.exe`. Se comprobó que arranca en la pantalla de inicio. Cómo regenerarla: [Cómo ejecutar la build](#cómo-ejecutar-la-build) |
 | **Entregable** | README con controles, misiones y lista de requerimientos | Este archivo | Contiene las secciones de controles, misiones y la tabla de requerimientos |
-| **Entregable** | Video de 2–3 min con una partida completa | Se entrega aparte | Muestra una partida completa: rutina, alarma, rescates, extintor, derrumbe y resultados |
+| **Entregable** | Video de 2–3 min con una partida completa | [youtu.be/oS5b7jJJ_Y0](https://youtu.be/oS5b7jJJ_Y0) | Muestra una partida completa: rutina, alarma, rescates, extintor, derrumbe y resultados |
 
 ---
 
