@@ -1,7 +1,7 @@
 // FICCTBuilder.Exterior.cs — Exterior del layout v2 (FICCT_LAYOUT.md §1 y §5): rampa/puente de la entrada con barandas
 // de tubo, jardín, plaza de ladrillo, columnas grises y murales; pilotes de la galería; estacionamiento con líneas y topes
-// amarillos, tinglados de techo azul, autos y postes de luz; punto de encuentro (≥15 m del edificio); plaza trasera con
-// palmeras, mesas y faroles; edificio viejo; paseo con bancos; cancha de césped sintético con malla y torres; límites.
+// amarillos, tinglados de techo azul, autos y postes de luz; plaza trasera con palmeras, mesas y faroles, y su patio de
+// ladrillo junto a la cancha con el punto de encuentro; edificio viejo; paseo con bancos; cancha de césped sintético con malla y torres; límites.
 
 using UnityEngine;
 
@@ -20,6 +20,7 @@ namespace FICCT.EditorTools
             Plano(sup, "Plaza_Delantera", PlazaDelantera, 0.012f, mLadrillo);
             Plano(sup, "Estacionamiento", Estacionamiento, 0.012f, mLadrillo);
             Plano(sup, "Plaza_Trasera", PlazaTrasera, 0.012f, mLadrillo);
+            Plano(sup, "Patio_Trasero", PatioTrasero, 0.012f, mLadrillo);
             Plano(sup, "Paseo", Paseo, 0.012f, mLadrillo);
             Plano(sup, "Vereda_Galeria", Rect.MinMaxRect(-4f, Estacionamiento.yMax, L, 0f), 0.014f, mConcreto);
             Plano(sup, "Vereda_Fondo", Rect.MinMaxRect(L, Estacionamiento.yMax, PlazaTrasera.xMin + 0.01f, PlazaTrasera.yMax), 0.014f, mConcreto);
@@ -71,6 +72,9 @@ namespace FICCT.EditorTools
                 BancoExterior(pt, x, z + 1.0f, 1.6f, true);
             }
             foreach (var (x, z) in new[] { (62f, 5f), (62f, 13f), (62f, 21f), (74f, 8f), (74f, 16f) }) Farol(pt, x, z);
+            // Patio trasero (junto a la cancha): bancos y faroles en el borde norte y este, el centro libre para la zona
+            foreach (float x in new[] { 52f, 58f, 66f, 72f }) BancoExterior(pt, x, PatioTrasero.yMax - 0.8f, 2.0f, true);
+            foreach (var (x, z) in new[] { (49f, 37f), (62f, 37f), (74f, 37f), (74f, 27f) }) Farol(pt, x, z);
             var viejo = Grupo("Edificio_Viejo", ex);
             Caja("Bloque", viejo, V(EdificioViejo.center.x, 3.5f, EdificioViejo.center.y), V(EdificioViejo.width, 7f, EdificioViejo.height), mBeige);
             for (int piso = 0; piso < 2; piso++)
@@ -84,7 +88,7 @@ namespace FICCT.EditorTools
             {
                 BancoExterior(pa, x, Paseo.yMax - 0.7f, 2.0f, true);
                 Farol(pa, x + 4f, Paseo.yMax - 0.5f);
-                Arbol(pa, x + 2f, Paseo.yMax + 1.6f, 0.9f);
+                if (x + 2f < PatioTrasero.xMin - 1f) Arbol(pa, x + 2f, Paseo.yMax + 1.6f, 0.9f); // el patio trasero queda libre
             }
             var can = Grupo("Cancha_Futbol", ex);
             Plano(can, "Cesped_Sintetico", Cancha, 0.016f, mCesped);
@@ -126,7 +130,7 @@ namespace FICCT.EditorTools
             var arb = Grupo("Arboles", ex);
             NoCaminable(arb.gameObject);
             foreach (var (x, z) in new[] { (-9f, -1.5f), (-15f, 1f), (-9f, 19.5f), (-15f, 17f), (-15f, 9f), (-22f, 4f), (-22f, 14f) }) Arbol(arb, x, z);
-            for (float z = PlazaTrasera.yMax + 3f; z < Terreno.yMax - 3f; z += 7f) Arbol(arb, L + 6f, z);
+            for (float z = PatioTrasero.yMax + 3f; z < Terreno.yMax - 3f; z += 7f) Arbol(arb, L + 6f, z);
 
             // ------------------------------------------------------------ muros límite invisibles
             var lim = Grupo("Limites_Invisibles", ex);
@@ -154,8 +158,6 @@ namespace FICCT.EditorTools
                 float zFondo = zf - 5f;
                 for (float x = e.xMin + 2f; x <= e.xMax - 2.5f; x += 2.6f)
                 {
-                    // Carril libre frente al punto de encuentro (camino desde la galería y llegada a la zona)
-                    if (x > ZonaPuntoEncuentro.xMin - 3f && x < ZonaPuntoEncuentro.xMax + 3f) continue;
                     Plano(est, "Linea_Amarilla", Rect.MinMaxRect(x - 0.06f, zFondo, x + 0.06f, zf), 0.02f, mAmarillo);
                     if (x + 2.6f <= e.xMax - 2.5f)
                     {
@@ -251,7 +253,7 @@ namespace FICCT.EditorTools
             CajaLocal("Barba", g, V(xm, -0.3f, -0.009f), V(0.05f, 0.18f, 0.004f), mOscuro);
         }
 
-        // ------------------------------------------------------------ punto de encuentro (estacionamiento) y salidas
+        // ------------------------------------------------------------ punto de encuentro (patio de la plaza trasera) y salidas
         static void ConstruirPuntoEncuentro(Transform raiz)
         {
             var pe = new Sala { Nombre = "PuntoEncuentro", Y = 0f };
@@ -269,18 +271,18 @@ namespace FICCT.EditorTools
             Plano(pe.T, "Borde_Zona", Rect.MinMaxRect(z.xMin - 0.25f, z.yMin - 0.25f, z.xMax + 0.25f, z.yMax + 0.25f), 0.022f, mLinea);
             Plano(pe.T, "Zona_Marcada", z, 0.026f, mZonaEncuentro);
 
-            // Letrero "PUNTO DE ENCUENTRO" de doble cara, del lado del edificio (mirando hacia él)
-            float lx = z.center.x, lz = z.yMax + 1.0f;
+            // Letrero "PUNTO DE ENCUENTRO" de doble cara, del lado del edificio (al sur de la zona, mirando hacia él)
+            float lx = z.center.x, lz = z.yMin - 1.0f;
             const float anchoPE = 2.4f, altoPE = 0.9f;
             foreach (float lado in new[] { -1f, 1f })
                 Caja("Poste_Letrero", pe.Muebles, V(lx + lado * (anchoPE / 2f + 0.05f), 1.3f, lz), V(0.1f, 2.6f, 0.1f), mMetal);
-            Letrero(pe.T, "Letrero_PuntoEncuentro", "PUNTO DE\nENCUENTRO", V(lx, 2.05f, lz), Vector3.forward, mZonaEncuentro, Color.white,
+            Letrero(pe.T, "Letrero_PuntoEncuentro", "PUNTO DE\nENCUENTRO", V(lx, 2.05f, lz), Vector3.back, mZonaEncuentro, Color.white,
                 anchoPE, altoPE, dobleCara: true, grosor: 0.04f, apoyar: false);
 
             // Sirena exterior (más suave) en un poste junto a la zona, mirando al edificio
-            float sx = z.xMax + 0.8f, sz = z.yMax + 0.6f;
+            float sx = z.xMax + 0.8f, sz = z.yMin - 0.6f;
             Caja("Poste_Sirena", pe.Muebles, V(sx, (AlturaSirena + 0.3f) / 2f, sz), V(0.12f, AlturaSirena + 0.3f, 0.12f), mMetal);
-            Sirena(pe.T, "Sirena_Exterior_PuntoEncuentro", V(sx, AlturaSirena, sz + 0.06f), Vector3.forward, VolumenSirenaExterior);
+            Sirena(pe.T, "Sirena_Exterior_PuntoEncuentro", V(sx, AlturaSirena, sz - 0.06f), Vector3.back, VolumenSirenaExterior);
 
             int nx = 4, nz = 5;
             for (int i = 0; i < nx; i++)

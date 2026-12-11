@@ -81,6 +81,27 @@ namespace FICCT.UI
             _saltarInicio = false;
             if (portada) Mostrar(Pantalla.Inicio);
             else Mostrar(Pantalla.Ninguna);
+
+            // Verificación de la build: "-captura-inicio <archivo.png>" guarda una imagen de la pantalla del juego al
+            // arrancar y lo cierra (no se usa al jugar normalmente).
+            string captura = ArgumentoLinea("-captura-inicio");
+            if (captura != null) StartCoroutine(CapturarInicioYSalir(captura));
+        }
+
+        static string ArgumentoLinea(string nombre)
+        {
+            var args = System.Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++) if (args[i] == nombre) return args[i + 1];
+            return null;
+        }
+
+        IEnumerator CapturarInicioYSalir(string ruta)
+        {
+            yield return new WaitForSecondsRealtime(4f);
+            Debug.Log($"[PantallasSimulacro] Verificación de la build: pantalla {Actual}, captura en {ruta}");
+            ScreenCapture.CaptureScreenshot(ruta);
+            yield return new WaitForSecondsRealtime(2f);
+            Application.Quit();
         }
 
         void OnDestroy()
@@ -177,28 +198,29 @@ namespace FICCT.UI
             Fila("Llegaste al punto de encuentro", r.jugadorLlego ? "SÍ" : "NO", r.jugadorLlego);
             Fila($"Personas salvadas (mínimo {req})", $"{r.salvadas}/{r.atrapadas}", r.salvadas >= req);
 
+            // Evacuadas = TODAS las personas que llegaron al punto de encuentro, cada una una sola vez: las que
+            // evacuaron por su cuenta + las atrapadas que rescató el jugador. Es el mismo total que suman las salidas.
+            int evacuadas = r.evacuados + r.salvadas, total = r.personas + r.atrapadas, faltan = Mathf.Max(0, total - evacuadas);
             Seccion("Evacuación");
             Fila("Tiempo de evacuación", FormatoTiempo(r.tiempoEvacuacion), null);
-            Fila("Personas evacuadas", $"{r.evacuados} de {r.personas}", r.personas > 0 ? r.evacuados == r.personas : (bool?)null);
-            Fila("Personas que no llegaron", r.noLlegaron.ToString(), r.noLlegaron == 0);
+            Fila("Personas evacuadas (incluye rescatadas)", $"{evacuadas} de {total}", total > 0 ? evacuadas == total : (bool?)null);
+            Fila("Personas que no llegaron", faltan.ToString(), faltan == 0);
             Fila("Desorientado guiado", r.desorientados > 0 ? $"{(r.desorientadosGuiados > 0 ? "SÍ" : "NO")} ({r.desorientadosGuiados}/{r.desorientados})" : "—",
                 r.desorientados > 0 ? r.desorientadosGuiados > 0 : (bool?)null);
 
-            // Cada persona cuenta una sola vez, al llegar al punto de encuentro: las filas de salidas suman exactamente
-            // las personas evacuadas, y las atrapadas que salvó el jugador van aparte (suman las salvadas).
-            Seccion($"Salidas usadas · {Personas(r.evacuados)} evacuadas");
-            string porSalida = "", rescatadas = "";
+            // Cada persona cuenta una sola vez, al llegar al punto de encuentro, por la salida que usó (las rescatadas
+            // incluidas y señaladas en su fila): las filas suman exactamente las personas evacuadas.
+            Seccion($"Salidas usadas · {Personas(evacuadas)} evacuadas");
+            string porSalida = "";
             foreach (var s in EdificioFICCT.Salidas)
             {
-                int n = r.personasPorSalida != null && r.personasPorSalida.TryGetValue(s, out int c) ? c : 0;
-                bool bloqueada = r.salidasBloqueadas != null && r.salidasBloqueadas.Contains(s);
-                Fila(EdificioFICCT.TituloSalida(s) + (bloqueada ? " · bloqueada" : ""), Personas(n), null);
-                string corto = s.Replace("Salida_", "").ToLowerInvariant();
-                porSalida += $"{(porSalida.Length > 0 ? ", " : "")}{corto} {n}";
                 int m = r.rescatadasPorSalida != null && r.rescatadasPorSalida.TryGetValue(s, out int d) ? d : 0;
-                if (m > 0) rescatadas += $"{(rescatadas.Length > 0 ? ", " : "")}{corto} {m}";
+                int n = (r.personasPorSalida != null && r.personasPorSalida.TryGetValue(s, out int c) ? c : 0) + m;
+                bool bloqueada = r.salidasBloqueadas != null && r.salidasBloqueadas.Contains(s);
+                Fila(EdificioFICCT.TituloSalida(s) + (bloqueada ? " · bloqueada" : ""),
+                    Personas(n) + (m > 0 ? $" ({m} rescatada{(m == 1 ? "" : "s")})" : ""), null);
+                porSalida += $"{(porSalida.Length > 0 ? ", " : "")}{s.Replace("Salida_", "").ToLowerInvariant()} {n}" + (m > 0 ? $" ({m} rescatadas)" : "");
             }
-            Fila("Rescatadas por ti, aparte" + (rescatadas.Length > 0 ? $" ({rescatadas})" : ""), Personas(r.salvadas), null);
 
             Seccion("Misiones");
             Fila("Alarma activada por ti", r.alarmaManual ? "SÍ" : "NO", r.alarmaManual);
@@ -206,10 +228,9 @@ namespace FICCT.UI
             Fila("Fuegos apagados", $"{r.fuegosApagados} de {r.fuegosIniciados}", r.fuegosApagados > 0);
 
             TextoResumen = $"{TextoVeredicto.text} | {TextoMotivo.text} | tiempo {FormatoTiempo(r.tiempoEvacuacion)} | " +
-                           $"evacuados {r.evacuados}/{r.personas} (no llegaron {r.noLlegaron}) | salvadas {r.salvadas}/{r.atrapadas} | " +
+                           $"evacuados {evacuadas}/{total} (no llegaron {faltan}) | salvadas {r.salvadas}/{r.atrapadas} | " +
                            $"desorientado {r.desorientadosGuiados}/{r.desorientados} | alarma {(r.alarmaManual ? "sí" : "no")} | " +
-                           $"puertas {r.puertasCerradasHumo} | fuegos {r.fuegosApagados}/{r.fuegosIniciados} | salidas: {porSalida}" +
-                           $" | rescatadas aparte: {r.salvadas}{(rescatadas.Length > 0 ? $" ({rescatadas})" : "")}";
+                           $"puertas {r.puertasCerradasHumo} | fuegos {r.fuegosApagados}/{r.fuegosIniciados} | salidas: {porSalida}";
         }
 
         static string Personas(int n) => n == 1 ? "1 persona" : $"{n} personas";

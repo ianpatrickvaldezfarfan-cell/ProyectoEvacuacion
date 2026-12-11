@@ -26,8 +26,8 @@ namespace FICCT.Core
         public int desorientadosGuiados;   // desorientados que el jugador guió y llegaron
         public int redirigidos;            // NPCs que cambiaron de salida por la ruta bloqueada
         public List<string> salidasBloqueadas;
-        public Dictionary<string, int> personasPorSalida;   // evacuados por cada salida (suma = evacuados)
-        public Dictionary<string, int> rescatadasPorSalida; // atrapadas salvadas por cada salida (suma = salvadas)
+        [NonSerialized] public Dictionary<string, int> personasPorSalida;   // evacuados por cada salida (suma = evacuados)
+        [NonSerialized] public Dictionary<string, int> rescatadasPorSalida; // atrapadas salvadas por cada salida (suma = salvadas)
         public int fuegosIniciados;        // focos de fuego que llegaron a encenderse
         public int fuegosApagados;         // apagados con el extintor
         public int puertasCerradasHumo;    // misión: puertas cerradas para frenar el humo

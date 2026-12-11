@@ -11,7 +11,7 @@
 //   X = largo del bloque. X=0 es el EXTREMO DELANTERO angosto (entrada principal con rampa, murales y el balcón del P1
 //       encima); +X va hacia el fondo (plaza trasera, salida de emergencia). X=LargoEdificio es el extremo de los baños.
 //   Z = ancho del bloque. Mirando desde la entrada hacia el fondo (+X): Z=0 es el lado DERECHO (estacionamiento,
-//       galería abierta de la PB, punto de encuentro) y Z=AnchoEdificio el IZQUIERDO (paseo de ladrillo y cancha).
+//       galería abierta de la PB) y Z=AnchoEdificio el IZQUIERDO (paseo de ladrillo y cancha).
 //   Y = altura. Y=0 es el terreno; la PB está elevada ElevacionPB (un escalón).
 //   Núcleo vertical (escalera en U + 2 ascensores) entre XNucleo0 y XNucleo1; delante (X<XNucleo0) la zona propia de
 //   cada piso y detrás el pasillo CENTRAL de aulas (pares a la derecha, impares a la izquierda) hasta los baños.
@@ -26,7 +26,7 @@
 //   geometría; el gameplay les agrega el comportamiento buscándolos por nombre).
 //   Salidas (grupo "Salidas"): "Salida_Principal" (puente de la entrada), "Salida_Lateral" (galería abierta de la PB) y
 //   "Salida_Emergencia" (pasillo pequeño → plaza trasera), cada una con "Umbral_Puerta". "PuntoEncuentro" está en el
-//   estacionamiento.
+//   patio de la plaza trasera, junto a la cancha (PatioTrasero).
 //   Archivos: FICCTBuilder.cs (medidas, materiales, primitivas, dispositivos, luces, muros, núcleo), .Elementos.cs
 //   (puertas, carteles, gabinetes...), .PlantaBaja.cs, .Pisos.cs (pisos 1-4, techo, fachada), .Exterior.cs,
 //   .Mobiliario.cs, .Mapas.cs, .Apoyos.cs (objetos montados) y .Estaticos.cs (batching / oclusión).
@@ -137,8 +137,11 @@ namespace FICCT.EditorTools
         public static Rect Terreno = Rect.MinMaxRect(-30f, -40f, 92f, 56f);
         public static Rect PlazaDelantera = Rect.MinMaxRect(-17f, -3f, -4f, 21f);
         public static Rect Estacionamiento = Rect.MinMaxRect(-4f, -34f, 62f, -1.2f);
-        public static Rect ZonaPuntoEncuentro = Rect.MinMaxRect(22f, -27f, 34f, -19f); // ≥15 m de la fachada
         public static Rect PlazaTrasera = Rect.MinMaxRect(60f, -1.2f, 75f, 23f);
+        /// <summary>Patio de ladrillo de la plaza trasera que sigue hacia el norte, junto a la cancha (punto de encuentro).</summary>
+        public static Rect PatioTrasero = Rect.MinMaxRect(48f, 23f, 75f, 38f);
+        /// <summary>Punto de encuentro: en el patio de la plaza trasera, junto a la cancha y a ≥9 m del edificio.</summary>
+        public static Rect ZonaPuntoEncuentro = Rect.MinMaxRect(50f, 27f, 62f, 35f);
         public static Rect EdificioViejo = Rect.MinMaxRect(77f, 4f, 89f, 18f);
         public static Rect Paseo = Rect.MinMaxRect(-4f, 18f, 60f, 23f);
         public static Rect Cancha = Rect.MinMaxRect(6f, 27f, 46f, 49f);

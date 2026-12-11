@@ -15,6 +15,19 @@ NavMesh evacúan por su cuenta.
 
 ---
 
+## Descargar
+
+**[Release v1.0 — Simulacro FICCT para Windows](https://github.com/ianpatrickvaldezfarfan-cell/ProyectoEvacuacion/releases/tag/v1.0)**
+
+1. Descarga [`Simulacro_FICCT_Windows.zip`](https://github.com/ianpatrickvaldezfarfan-cell/ProyectoEvacuacion/releases/download/v1.0/Simulacro_FICCT_Windows.zip) (unos 51 MB) desde la Release.
+2. Descomprímelo. Se crea la carpeta `Simulacro FICCT`.
+3. Abre `Simulacro FICCT.exe`. Requiere Windows 10/11 de 64 bits y no hace falta tener Unity instalado.
+
+Si Windows muestra «Windows protegió su PC», pulsa **Más información → Ejecutar de todas formas**. Aparece porque el
+ejecutable no está firmado.
+
+---
+
 ## Requisitos
 
 - **Unity 6000.6.12f1** (Unity 6) con **Universal Render Pipeline (URP)**.
@@ -54,10 +67,16 @@ La escena ya trae el edificio, el NavMesh horneado y el occlusion culling. Si se
 
 ## Cómo ejecutar la build
 
-1. En Unity: **File → Build Profiles → Windows** (o macOS). Comprueba que `Assets/_Project/Scenes/FICCT.unity` sea la
-   escena 0.
-2. Pulsa **Build** y elige una carpeta, por ejemplo `Builds/Windows/`. La carpeta `Builds/` está en `.gitignore`.
-3. Ejecuta `ProyectoEvacuacion.exe` (en macOS, `ProyectoEvacuacion.app`). No hace falta tener Unity abierto.
+La build ya compilada está en la sección [Descargar](#descargar). Para generarla desde el proyecto:
+
+1. En Unity: **File → Build Profiles → Windows**, arquitectura **x86_64**. La única escena es
+   `Assets/_Project/Scenes/FICCT.unity`.
+2. Pulsa **Build** y elige `Builds/FICCT_Simulacro/`. La carpeta `Builds/` está en `.gitignore`.
+3. Ejecuta `Simulacro FICCT.exe` (el nombre del producto es «Simulacro FICCT»). No hace falta tener Unity abierto.
+
+Para comprobar que una build arranca sin jugarla, se puede ejecutar
+`"Simulacro FICCT.exe" -screen-fullscreen 0 -captura-inicio inicio.png`. El juego guarda una imagen de su pantalla
+de inicio y se cierra solo.
 
 ---
 
@@ -90,7 +109,9 @@ También funciona con mando: stick izquierdo para moverse, botón oeste para int
    - El HUD muestra el **objetivo actual**, la vida, la carga del extintor y los contadores.
    - A los 45 s la **salida principal se derrumba**: sus señales se ponen en rojo y quienes iban hacia ella cambian de
      salida.
-4. **Final:** la partida termina al llegar al **punto de encuentro**, la zona verde marcada en el estacionamiento.
+4. **Final:** la partida termina al llegar al **punto de encuentro**, la zona verde marcada en el **patio de ladrillo
+   de la plaza trasera, junto a la cancha**. Desde la salida de emergencia se llega cruzando la plaza trasera; desde
+   la principal, rodeando el edificio por el paseo.
    Antes de cerrar el conteo se espera a quienes te siguen. También termina si la vida llega a 0.
 
 ### Misiones
@@ -115,12 +136,12 @@ Al terminar, el juego se pausa, se libera el cursor y se muestra:
 
 - un gran **ÉXITO** o **FRACASO** con el motivo;
 - **criterio de éxito**: si sobreviviste, si llegaste al punto de encuentro y cuántas personas salvaste;
-- **evacuación**: tiempo de evacuación, personas evacuadas, personas que no llegaron y si guiaste a la persona
-  desorientada;
-- **salidas usadas**: cuántas personas evacuadas salieron por la principal, la lateral de la galería y la de
-  emergencia del fondo, y si alguna quedó bloqueada. Cada persona cuenta una sola vez, al llegar al punto de
-  encuentro, así que las tres filas suman el total de evacuados. Las personas atrapadas que rescataste van en una
-  fila aparte;
+- **evacuación**: tiempo de evacuación, personas evacuadas (incluidas las que rescataste), personas que no llegaron
+  y si guiaste a la persona desorientada;
+- **salidas usadas**: cuántas personas salieron por la principal, la lateral de la galería y la de emergencia del
+  fondo, y si alguna quedó bloqueada. Cada persona cuenta una sola vez, al llegar al punto de encuentro, por la
+  salida que usó. Las que rescataste van incluidas y señaladas en su fila, por ejemplo «14 personas (3 rescatadas)».
+  Así, las tres filas suman exactamente las personas evacuadas;
 - **misiones**: si activaste la alarma, cuántas puertas cerraste contra el humo y cuántos fuegos apagaste.
 
 Desde ahí, **Reiniciar** recarga la escena sin volver a la portada y **Salir** cierra el juego.
@@ -133,7 +154,7 @@ Todas las rutas son relativas a `Assets/_Project/`. La escena es [`Scenes/FICCT.
 
 | Req. | Qué pide | Dónde está implementado | Cómo funciona |
 |---|---|---|---|
-| **1** | Ambiente de la FICCT: ≥ 4 pisos, aulas, laboratorio, escalera, patio como punto de encuentro, ≥ 2 salidas (una de emergencia), colisiones coherentes | `Editor/FICCTBuilder*.cs` (9 archivos parciales), [`FICCT_LAYOUT.md`](FICCT_LAYOUT.md), escena `FICCT.unity` (raíz `FICCT_Edificio`) | Genera por código PB + 4 pisos según la distribución real, con aulas, laboratorios (P4), biblioteca, auditorio, oficinas, baños, escalera con rampas, plaza trasera y estacionamiento. Las salidas son la principal, la lateral (galería) y la de emergencia (fondo). El punto de encuentro es una zona abierta marcada en el estacionamiento. Cada pieza tiene colisor y unos muros invisibles (`Limites_Invisibles`) cierran el terreno |
+| **1** | Ambiente de la FICCT: ≥ 4 pisos, aulas, laboratorio, escalera, patio como punto de encuentro, ≥ 2 salidas (una de emergencia), colisiones coherentes | `Editor/FICCTBuilder*.cs` (9 archivos parciales), [`FICCT_LAYOUT.md`](FICCT_LAYOUT.md), escena `FICCT.unity` (raíz `FICCT_Edificio`) | Genera por código PB + 4 pisos según la distribución real, con aulas, laboratorios (P4), biblioteca, auditorio, oficinas, baños, escalera con rampas, plaza trasera y estacionamiento. Las salidas son la principal, la lateral (galería) y la de emergencia (fondo). El punto de encuentro es una zona marcada en el patio de ladrillo de la plaza trasera, junto a la cancha, con letrero y sirena exterior. Cada pieza tiene colisor y unos muros invisibles (`Limites_Invisibles`) cierran el terreno |
 | 1 | Primera persona | `Scripts/Player/JugadorFPS.cs`, `InteractorJugador.cs`, `Interaccion/IInteractable.cs` | Usa CharacterController con gravedad, el nuevo Input System, correr y agacharse (bajan la cámara y el colisor), y un raycast desde la mira para interactuar con **E** |
 | **2** | ≥ 20 personas con NavMesh, rutina, evacuación variada, una desorientada | `Scripts/NPC/GestorNPCs.cs`, `PersonaNPC.cs` | Crea 38 personas en salas de PB a P4: 34 normales, 1 desorientada y 3 atrapadas. Antes de la alarma recorren los Destinos de su piso. Al sonar la alarma evacúan con velocidad (1.4–3 m/s) y retraso de reacción (0.5–7 s) aleatorios. Cada una tiene una **salida preferida** (~40 % principal, ~35 % lateral, ~25 % emergencia) y solo cambia si su salida se bloquea o el fuego le corta el paso. La desorientada da vueltas hasta que el jugador le habla |
 | **3** | ≥ 3 atrapadas con E, otra misión, pantalla de resultados con reinicio | `Scripts/NPC/PersonaNPC.cs`, `VozAyuda.cs`, `SintetizadorVoz.cs`, `Alarma/PulsadorAlarma.cs`, `Interaccion/PuertaInteractiva.cs`, `Core/GameManager.cs`, `UI/PantallasSimulacro.cs`, `Player/ObjetivosJugador.cs` | Las atrapadas están tumbadas con un marcador TMP y una voz 3D sintetizada. Con **E** siguen al jugador. Las misiones extra son tres: activar el pulsador de alarma, cerrar puertas contra el humo y apagar fuegos. El GameManager calcula el resultado y la pantalla uGUI lo muestra, con los botones Reiniciar y Salir |
@@ -142,7 +163,7 @@ Todas las rutas son relativas a `Assets/_Project/`. La escena es [`Scenes/FICCT.
 | **4.3** | Una salida queda bloqueada y las personas recalculan la ruta con NavMeshObstacle carve | `Scripts/Emergencia/BloqueoSalida.cs`, `NPC/PersonaNPC.cs`, `Emergencia/Fuego.cs` | A los 45 s de la emergencia caen escombros con física en la salida principal. Un **NavMeshObstacle con carve** corta el NavMesh y un colisor cierra el paso. Las personas que iban hacia esa salida recalculan su ruta y salen por otra. Los fuegos grandes también tienen carve y obligan a rodearlos |
 | **4.4** | Señales de salida con Shader Graph según el estado; corte de luces normales y luces de emergencia | `Shaders/SenalSalida.shadergraph`, `Scripts/Emergencia/SenalSalida.cs`, `SistemaSenalizacion.cs`, `SistemaIluminacion.cs`, `Editor/GeneradorSenales.cs`, [`Docs/ShaderGraph_SenalSalida.md`](Docs/ShaderGraph_SenalSalida.md) | El grafo elige el color según la propiedad `Estado`: 0 es verde fijo, 1 es verde brillante con parpadeo suave (Time → Sine) y 2 es rojo con parpadeo rápido. El resultado va a Emission. `SenalSalida` cambia el estado con un MaterialPropertyBlock. Al iniciar la emergencia las luces del techo parpadean y se apagan, se encienden las de emergencia y baja la luz ambiente |
 | **Entregable** | Repositorio Git con historial de avance | Este repositorio | Cada etapa está en su propio commit, desde el edificio hasta las misiones (`git log`) |
-| **Entregable** | Ejecutable sin abrir Unity | Build de Windows o macOS | Se genera como se explica en [Cómo ejecutar la build](#cómo-ejecutar-la-build). La carpeta `Builds/` no se versiona |
+| **Entregable** | Ejecutable sin abrir Unity | [Release v1.0](https://github.com/ianpatrickvaldezfarfan-cell/ProyectoEvacuacion/releases/tag/v1.0): `Simulacro_FICCT_Windows.zip` | Es una build de Windows x64 con `Simulacro FICCT.exe`. Se comprobó que arranca en la pantalla de inicio. Cómo regenerarla: [Cómo ejecutar la build](#cómo-ejecutar-la-build) |
 | **Entregable** | README con controles, misiones y lista de requerimientos | Este archivo | Contiene las secciones de controles, misiones y la tabla de requerimientos |
 | **Entregable** | Video de 2–3 min con una partida completa | Se entrega aparte | Muestra una partida completa: rutina, alarma, rescates, extintor, derrumbe y resultados |
 

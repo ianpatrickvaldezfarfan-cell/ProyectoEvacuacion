@@ -49,6 +49,8 @@ Todas las medidas son ESTIMADAS y deben quedar como variables editables al inici
   jardineras cuadradas de hormigón, faroles negros.
 - A su lado, un edificio viejo de 2 pisos (beige, deteriorado) — solo ambientación (caja simple,
   sin interior).
+- La plaza sigue hacia el lado izquierdo como un PATIO de ladrillo junto a la cancha (bancos y
+  faroles en el borde): ahí está el PUNTO DE ENCUENTRO.
 
 ### Lado izquierdo — PASEO + CANCHA
 - Paseo de ladrillo a lo largo del edificio, con bancos de hormigón/madera, faroles y árboles.
@@ -182,9 +184,10 @@ Todas las medidas son ESTIMADAS y deben quedar como variables editables al inici
 - SALIDA DE EMERGENCIA: el pasillo pequeño del fondo (junto al Centro de Informática) → plaza
   trasera. Señal "SALIDA DE EMERGENCIA" encima.
 - SALIDA LATERAL: la galería de PB está abierta hacia el estacionamiento entre los pilotes.
-- PUNTO DE ENCUENTRO: zona abierta y marcada en el ESTACIONAMIENTO, alejada al menos 15 m del
-  edificio (pintura verde en el piso + letrero "PUNTO DE ENCUENTRO"). Se llega desde cualquier
-  salida.
+- PUNTO DE ENCUENTRO: zona marcada en el PATIO de ladrillo de la PLAZA TRASERA, junto a la cancha
+  y a ~9 m del edificio (pintura verde en el piso + letrero "PUNTO DE ENCUENTRO" + sirena exterior
+  suave). Desde la salida de emergencia se cruza la plaza trasera; desde la principal se rodea el
+  edificio por el paseo; desde la galería, por la vereda del fondo. Se llega desde cualquier salida.
 - Ascensores: "FUERA DE SERVICIO" durante la emergencia. Solo se usa la escalera.
 
 ---------------------------------------------------------------------------------------------

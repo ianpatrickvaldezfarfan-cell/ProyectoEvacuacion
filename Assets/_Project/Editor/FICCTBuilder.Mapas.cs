@@ -96,7 +96,7 @@ namespace FICCT.EditorTools
             int tw = Mathf.RoundToInt(qw * ppm), th = Mathf.RoundToInt(qh * ppm);
             var lz = new Lienzo(tw, th, derecha, arriba);
             if (vertical) lz.Encuadrar(-1.3f, -1.3f, L + 1.3f, W + MargenMapaPiso);
-            else lz.Encuadrar(-MargenMapaPB, -5.5f, L + MargenMapaPB, W + 1.3f);
+            else lz.Encuadrar(-MargenMapaPB, -5.5f, L + MargenMapaPB, ZonaPuntoEncuentro.yMax + 1.3f); // incluye el punto de encuentro
             var obstaculos = new List<Rect>();   // en píxeles
             var etiquetas = DibujarPlano(lz, p, aqui, obstaculos);
 
@@ -238,6 +238,20 @@ namespace FICCT.EditorTools
                 ruta.Add(new[] { A(aqui.x, aqui.z), A(aqui.x, ZEntrada), A(-1.2f, ZEntrada) });
                 ruta.Add(new[] { A(aqui.x, ZEntrada), A(aqui.x, zt), A(xg, zt), A(xg, zg), A(xl, zg), A(xl, -1.2f) });
                 ruta.Add(new[] { A(xl, zg), A(L + 1.2f, zg) });
+                // Punto de encuentro (patio de la plaza trasera): zona verde y rutas desde la salida de emergencia
+                // (por la plaza trasera) y desde la principal (por el paseo).
+                var pe = ZonaPuntoEncuentro;
+                // (sin pisar el contorno del edificio)
+                lz.Rect(Paseo.xMin, W + 0.2f, Paseo.xMax, Paseo.yMax, ColCirculacion);
+                lz.Rect(L + 0.2f, PlazaTrasera.yMin, PlazaTrasera.xMax, PlazaTrasera.yMax, ColCirculacion);
+                lz.Rect(PatioTrasero.xMin, PatioTrasero.yMin, PatioTrasero.xMax, PatioTrasero.yMax, ColCirculacion);
+                lz.Rect(pe.xMin, pe.yMin, pe.xMax, pe.yMax, ColVerde);
+                lz.Borde(pe.xMin, pe.yMin, pe.xMax, pe.yMax, 2f, ColBlanco);
+                float xr = L + 3f, zp = (W + PlazaTrasera.yMax) / 2f + 0.5f;
+                ruta.Add(new[] { A(L + 1.2f, zg), A(xr, zg), A(xr, pe.center.y), A(pe.xMax, pe.center.y) });
+                ruta.Add(new[] { A(-1.2f, ZEntrada), A(-3f, ZEntrada), A(-3f, zp), A(pe.center.x, zp), A(pe.center.x, pe.yMin) });
+                et.Add(new EtiquetaMapa("PUNTO DE\nENCUENTRO", 0, 0, Rect.MinMaxRect(pe.xMin + 0.6f, pe.yMin + 0.6f, pe.xMax - 0.6f, pe.yMax - 0.6f)));
+                obstaculos.Add(Px(pe.xMin, pe.yMin, pe.xMax, pe.yMax, 2f));
                 et.Add(new EtiquetaMapa("SALIDA\nPRINCIPAL", -MargenMapaPB / 2f - 0.3f, ZEntrada));
                 et.Add(new EtiquetaMapa("SALIDA LATERAL\n(GALERÍA)", xl, -3.3f));
                 et.Add(new EtiquetaMapa("SALIDA DE\nEMERGENCIA", L + MargenMapaPB / 2f + 0.3f, ZEmergencia + 1.0f));
