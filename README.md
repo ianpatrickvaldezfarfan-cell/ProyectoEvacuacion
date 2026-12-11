@@ -19,7 +19,7 @@ NavMesh evacúan por su cuenta.
 
 **[Release v1.0 — Simulacro FICCT para Windows](https://github.com/ianpatrickvaldezfarfan-cell/ProyectoEvacuacion/releases/tag/v1.0)**
 
-1. Descarga [`Simulacro_FICCT_Windows.zip`](https://github.com/ianpatrickvaldezfarfan-cell/ProyectoEvacuacion/releases/download/v1.0/Simulacro_FICCT_Windows.zip) (unos 51 MB) desde la Release.
+1. Descarga [`Simulacro_FICCT_Windows.zip`](https://github.com/ianpatrickvaldezfarfan-cell/ProyectoEvacuacion/releases/download/v1.0/Simulacro_FICCT_Windows.zip) (unos 40 MB) desde la Release.
 2. Descomprímelo. Se crea la carpeta `Simulacro FICCT`.
 3. Abre `Simulacro FICCT.exe`. Requiere Windows 10/11 de 64 bits y no hace falta tener Unity instalado.
 
@@ -42,8 +42,8 @@ ejecutable no está firmado.
 | Input System (`com.unity.inputsystem`) | 1.20.1 | Controles del jugador; las acciones se definen en el código |
 | uGUI (`com.unity.ugui`) | 2.6.0 | Pantallas de inicio y resultados; incluye **TextMesh Pro** (letreros 3D y marcadores) |
 
-Los demás paquetes del manifiesto (IDE, Collab, AI Assistant/Inference) son del editor o de la plantilla y el juego
-no los usa.
+Los demás paquetes del manifiesto (soporte de IDE, Collab y los módulos de Unity) son del editor o de la plantilla.
+El proyecto no usa paquetes de IA generativa: el único paquete `com.unity.ai.*` es AI Navigation.
 
 ## Cómo abrir el proyecto
 
