@@ -314,12 +314,12 @@ namespace FICCT.NPC
                         if (SalidaAlcanzable(SalidaElegida)) RutaSincrona();
                         else
                         {
-                            var otra = OtraSalida(SalidaElegida);
+                            // Solo cambia a una salida a la que SÍ se llega; si el fuego las corta todas, sigue con la
+                            // suya (ruta parcial, lo más cerca posible) y vuelve a probar al segundo siguiente.
+                            var otra = OtraSalida(SalidaElegida, soloAlcanzable: true);
                             if (otra != null)
                             {
-                                SalidaElegida = otra;
-                                Redirigido = true;
-                                _gm?.NotificarRedireccion();
+                                Redirigir(otra);
                                 IrASalida();
                             }
                         }
@@ -339,7 +339,8 @@ namespace FICCT.NPC
             Llego = true;
             Estado = EstadoNPC.EnPuntoEncuentro;
             // Termina de caminar hasta su Destino y se queda ahí.
-            _gm?.NotificarLlegada(this, rol == RolNPC.Atrapado, GuiadoPorJugador);
+            if (SalidaUsada == null) SalidaUsada = SalidaElegida; // llegó sin que se detectara el paso por la puerta
+            _gm?.NotificarLlegada(this, rol == RolNPC.Atrapado, GuiadoPorJugador, SalidaUsada);
             _gm?.RegistrarEscolta(this, false);
             MostrarIndicador(false);
         }
@@ -391,9 +392,7 @@ namespace FICCT.NPC
             if (Estado != EstadoNPC.Evacuando || Salio || SalidaElegida != salida) return;
             var otra = OtraSalida(salida);
             if (otra == null) return;
-            SalidaElegida = otra;
-            Redirigido = true;
-            _gm?.NotificarRedireccion();
+            Redirigir(otra);
             _redirigirEn = 0.3f;
         }
 
@@ -642,11 +641,22 @@ namespace FICCT.NPC
             return NavMesh.SamplePosition(q, out var hit, 1f, NavMesh.AllAreas) ? hit.position : p;
         }
 
-        /// <summary>La salida no bloqueada más cercana distinta de 's' (null si no hay).</summary>
-        string OtraSalida(string s)
+        /// <summary>La salida no bloqueada más cercana distinta de 's' (null si no hay). Con 'soloAlcanzable', solo una
+        /// a la que haya ruta completa ahora mismo.</summary>
+        string OtraSalida(string s, bool soloAlcanzable = false)
         {
             var opciones = SalidasPorDistancia(s);
-            return opciones.Count > 0 ? opciones[0].salida : null;
+            if (opciones.Count == 0 || (soloAlcanzable && float.IsInfinity(opciones[0].largo))) return null;
+            return opciones[0].salida;
+        }
+
+        /// <summary>Cambia de salida. Para los resultados cada persona cuenta como redirigida una sola vez.</summary>
+        void Redirigir(string otra)
+        {
+            SalidaElegida = otra;
+            if (Redirigido) return;
+            Redirigido = true;
+            _gm?.NotificarRedireccion();
         }
 
         bool SalidaBloqueadaPor(string s) => _gm != null && _gm.SalidaBloqueada(s);
@@ -658,13 +668,13 @@ namespace FICCT.NPC
             return ds.Length > 0 && !float.IsInfinity(LargoRuta(ds[0].position));
         }
 
-        /// <summary>Acaba de salir del edificio: anota por qué salida (la más cercana a donde está) para los resultados.</summary>
+        /// <summary>Acaba de salir del edificio: anota por qué salida (la más cercana a donde está). Se cuenta en los
+        /// resultados al llegar al punto de encuentro (GameManager.NotificarLlegada), una sola vez por persona.</summary>
         void MarcarSalida()
         {
             if (Salio) return;
             Salio = true;
             SalidaUsada = EdificioFICCT.SalidaMasCercana(transform.position) ?? SalidaElegida;
-            _gm?.RegistrarSalidaUsada(SalidaUsada);
         }
 
         /// <summary>¿Está fuera del edificio? (fuera de la huella de la PB y a nivel del suelo)</summary>

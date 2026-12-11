@@ -117,8 +117,10 @@ Al terminar, el juego se pausa, se libera el cursor y se muestra:
 - **criterio de éxito**: si sobreviviste, si llegaste al punto de encuentro y cuántas personas salvaste;
 - **evacuación**: tiempo de evacuación, personas evacuadas, personas que no llegaron y si guiaste a la persona
   desorientada;
-- **salidas usadas**: cuántas personas salieron por la principal, la lateral de la galería y la de emergencia del
-  fondo, y si alguna quedó bloqueada;
+- **salidas usadas**: cuántas personas evacuadas salieron por la principal, la lateral de la galería y la de
+  emergencia del fondo, y si alguna quedó bloqueada. Cada persona cuenta una sola vez, al llegar al punto de
+  encuentro, así que las tres filas suman el total de evacuados. Las personas atrapadas que rescataste van en una
+  fila aparte;
 - **misiones**: si activaste la alarma, cuántas puertas cerraste contra el humo y cuántos fuegos apagaste.
 
 Desde ahí, **Reiniciar** recarga la escena sin volver a la portada y **Salir** cierra el juego.

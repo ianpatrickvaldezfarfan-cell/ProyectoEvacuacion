@@ -26,7 +26,8 @@ namespace FICCT.Core
         public int desorientadosGuiados;   // desorientados que el jugador guió y llegaron
         public int redirigidos;            // NPCs que cambiaron de salida por la ruta bloqueada
         public List<string> salidasBloqueadas;
-        public Dictionary<string, int> personasPorSalida; // cuántas personas (NPCs) salieron por cada salida
+        public Dictionary<string, int> personasPorSalida;   // evacuados por cada salida (suma = evacuados)
+        public Dictionary<string, int> rescatadasPorSalida; // atrapadas salvadas por cada salida (suma = salvadas)
         public int fuegosIniciados;        // focos de fuego que llegaron a encenderse
         public int fuegosApagados;         // apagados con el extintor
         public int puertasCerradasHumo;    // misión: puertas cerradas para frenar el humo
@@ -258,7 +259,9 @@ namespace FICCT.Core
         }
 
         /// <summary>Un NPC llegó al punto de encuentro. Tras finalizar ya no cuenta.</summary>
-        public void NotificarLlegada(Object quien, bool atrapada, bool guiadoPorJugador)
+        /// La salida por la que salió se cuenta aquí, a la vez que Evacuados/Salvadas: cada persona una sola vez y
+        /// la suma por salida coincide siempre con esos totales.
+        public void NotificarLlegada(Object quien, bool atrapada, bool guiadoPorJugador, string salida = null)
         {
             _escoltas.Remove(quien);
             _enCamino.Remove(quien);
@@ -269,6 +272,12 @@ namespace FICCT.Core
                 Evacuados++;
                 if (guiadoPorJugador) DesorientadosGuiados++;
             }
+            if (!string.IsNullOrEmpty(salida))
+            {
+                var uso = atrapada ? _rescatadasSalidas : _usoSalidas;
+                uso.TryGetValue(salida, out int n);
+                uso[salida] = n + 1;
+            }
             OnPersonaLlego?.Invoke(atrapada);
         }
 
@@ -276,17 +285,12 @@ namespace FICCT.Core
         public void NotificarRedireccion() { if (Estado == EstadoSimulacro.Emergencia) Redirigidos++; }
 
         readonly Dictionary<string, int> _usoSalidas = new Dictionary<string, int>();
+        readonly Dictionary<string, int> _rescatadasSalidas = new Dictionary<string, int>();
 
-        /// <summary>Personas que salieron del edificio por cada salida durante la emergencia.</summary>
+        /// <summary>Personas evacuadas (no atrapadas) por cada salida; se cuentan al llegar al punto de encuentro.</summary>
         public IReadOnlyDictionary<string, int> PersonasPorSalida => _usoSalidas;
-
-        /// <summary>Una persona salió del edificio por 'salida'.</summary>
-        public void RegistrarSalidaUsada(string salida)
-        {
-            if (Estado != EstadoSimulacro.Emergencia || string.IsNullOrEmpty(salida)) return;
-            _usoSalidas.TryGetValue(salida, out int n);
-            _usoSalidas[salida] = n + 1;
-        }
+        /// <summary>Personas atrapadas que el jugador salvó, por la salida que usaron.</summary>
+        public IReadOnlyDictionary<string, int> RescatadasPorSalida => _rescatadasSalidas;
 
         /// <summary>Marca/desmarca a un NPC que sigue al jugador.</summary>
         public void RegistrarEscolta(Object quien, bool activa)
@@ -346,6 +350,7 @@ namespace FICCT.Core
             redirigidos = Redirigidos,
             salidasBloqueadas = new List<string>(_bloqueadas),
             personasPorSalida = new Dictionary<string, int>(_usoSalidas),
+            rescatadasPorSalida = new Dictionary<string, int>(_rescatadasSalidas),
             fuegosIniciados = FuegosIniciados,
             fuegosApagados = FuegosApagados,
             puertasCerradasHumo = PuertasCerradasHumo,

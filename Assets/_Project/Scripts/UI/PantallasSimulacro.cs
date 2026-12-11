@@ -184,15 +184,21 @@ namespace FICCT.UI
             Fila("Desorientado guiado", r.desorientados > 0 ? $"{(r.desorientadosGuiados > 0 ? "SÍ" : "NO")} ({r.desorientadosGuiados}/{r.desorientados})" : "—",
                 r.desorientados > 0 ? r.desorientadosGuiados > 0 : (bool?)null);
 
-            Seccion("Salidas usadas");
-            string porSalida = "";
+            // Cada persona cuenta una sola vez, al llegar al punto de encuentro: las filas de salidas suman exactamente
+            // las personas evacuadas, y las atrapadas que salvó el jugador van aparte (suman las salvadas).
+            Seccion($"Salidas usadas · {Personas(r.evacuados)} evacuadas");
+            string porSalida = "", rescatadas = "";
             foreach (var s in EdificioFICCT.Salidas)
             {
                 int n = r.personasPorSalida != null && r.personasPorSalida.TryGetValue(s, out int c) ? c : 0;
                 bool bloqueada = r.salidasBloqueadas != null && r.salidasBloqueadas.Contains(s);
-                Fila(EdificioFICCT.TituloSalida(s) + (bloqueada ? " · bloqueada" : ""), n == 1 ? "1 persona" : $"{n} personas", null);
-                porSalida += $"{(porSalida.Length > 0 ? ", " : "")}{s.Replace("Salida_", "").ToLowerInvariant()} {n}";
+                Fila(EdificioFICCT.TituloSalida(s) + (bloqueada ? " · bloqueada" : ""), Personas(n), null);
+                string corto = s.Replace("Salida_", "").ToLowerInvariant();
+                porSalida += $"{(porSalida.Length > 0 ? ", " : "")}{corto} {n}";
+                int m = r.rescatadasPorSalida != null && r.rescatadasPorSalida.TryGetValue(s, out int d) ? d : 0;
+                if (m > 0) rescatadas += $"{(rescatadas.Length > 0 ? ", " : "")}{corto} {m}";
             }
+            Fila("Rescatadas por ti, aparte" + (rescatadas.Length > 0 ? $" ({rescatadas})" : ""), Personas(r.salvadas), null);
 
             Seccion("Misiones");
             Fila("Alarma activada por ti", r.alarmaManual ? "SÍ" : "NO", r.alarmaManual);
@@ -202,8 +208,11 @@ namespace FICCT.UI
             TextoResumen = $"{TextoVeredicto.text} | {TextoMotivo.text} | tiempo {FormatoTiempo(r.tiempoEvacuacion)} | " +
                            $"evacuados {r.evacuados}/{r.personas} (no llegaron {r.noLlegaron}) | salvadas {r.salvadas}/{r.atrapadas} | " +
                            $"desorientado {r.desorientadosGuiados}/{r.desorientados} | alarma {(r.alarmaManual ? "sí" : "no")} | " +
-                           $"puertas {r.puertasCerradasHumo} | fuegos {r.fuegosApagados}/{r.fuegosIniciados} | salidas: {porSalida}";
+                           $"puertas {r.puertasCerradasHumo} | fuegos {r.fuegosApagados}/{r.fuegosIniciados} | salidas: {porSalida}" +
+                           $" | rescatadas aparte: {r.salvadas}{(rescatadas.Length > 0 ? $" ({rescatadas})" : "")}";
         }
+
+        static string Personas(int n) => n == 1 ? "1 persona" : $"{n} personas";
 
         public static string FormatoTiempo(float s)
         {
