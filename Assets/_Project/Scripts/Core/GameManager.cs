@@ -9,6 +9,9 @@ namespace FICCT.Core
 {
     public enum EstadoSimulacro { Normal, Emergencia, Finalizado }
 
+    /// <summary>Qué es cada persona para el conteo y los puntos (la informa PersonaNPC según su rol).</summary>
+    public enum CategoriaPersona { Normal, Desorientada, Atrapada, PersonalOficina, Decano }
+
     /// <summary>Resumen del simulacro para la futura pantalla de resultados (se calcula al finalizar).</summary>
     [Serializable]
     public struct ResultadoSimulacro
@@ -35,6 +38,13 @@ namespace FICCT.Core
         public bool jugadorLlego;          // el jugador llegó al punto de encuentro
         public int desorientados;          // personas desorientadas en el edificio
         public int minimoSalvadas;         // atrapadas que había que salvar para el éxito
+        // Puntos (modificación del docente)
+        public bool hayDecano, decanoRescatado;
+        public int personalOficina;        // personal de las oficinas del Decanato
+        public int personalRescatado;      // cuántos llevó el jugador al punto de encuentro
+        public int puntosPorDecano;        // valor de cada rescate (configurable en el GameManager)
+        public int puntosPorPersonal;
+        public int puntos;                 // total
         public string causaMuerte;         // "humo" / "fuego"
         public string motivoFin;           // texto legible de por qué terminó
     }
@@ -46,7 +56,8 @@ namespace FICCT.Core
     /// La evacuación termina cuando el jugador llega a la zona marcada del punto de encuentro —esperando un poco a
     /// quienes lo siguen o siguen en camino—, si muere o si se agota 'tiempoLimiteEvacuacion'.
     /// Criterio de ÉXITO: jugador vivo + llegó al punto de encuentro + salvó al menos 'minimoSalvadas' personas atrapadas.
-    /// También lleva la cuenta de personas (NPCs) para la pantalla de resultados.
+    /// También lleva la cuenta de personas (NPCs) y los PUNTOS para la pantalla de resultados: rescatar al Decano y al
+    /// personal de sus oficinas suma 'puntosDecano' / 'puntosPersonalOficina' cuando llegan guiados por el jugador.
     /// </summary>
     [DefaultExecutionOrder(-100)]
     public class GameManager : MonoBehaviour
@@ -62,9 +73,16 @@ namespace FICCT.Core
         [Tooltip("Cuando el jugador llega al punto de encuentro, segundos máximos que se espera a quienes lo siguen " +
                  "o aún están en camino antes de cerrar el conteo.")]
         [Min(0)] public float esperaMaximaConteo = 15f;
+        [Tooltip("Espera máxima si en camino viene alguien a quien el jugador rescató: un herido del P3 o P4 camina más lento " +
+                 "que el jugador y no debe perderse (ni sus puntos) por llegar unos segundos después.")]
+        [Min(0)] public float esperaMaximaEscoltas = 45f;
         [Tooltip("Personas atrapadas que el jugador debe llevar al punto de encuentro para que el simulacro sea un éxito " +
                  "(se limita al total de atrapadas).")]
         [Min(0)] public int minimoSalvadas = 2;
+
+        [Header("Puntos (al llegar al punto de encuentro guiados por el jugador)")]
+        [Tooltip("Puntos por rescatar al Decano")] [Min(0)] public int puntosDecano = 100;
+        [Tooltip("Puntos por cada persona de las oficinas del Decanato (Vicedecano, secretaría)")] [Min(0)] public int puntosPersonalOficina = 10;
 
         public EstadoSimulacro Estado { get; private set; } = EstadoSimulacro.Normal;
         public float TiempoEnNormal { get; private set; }
@@ -98,6 +116,19 @@ namespace FICCT.Core
         /// <summary>El jugador ya está en el punto de encuentro y se espera a los demás.</summary>
         public bool EsperandoConteo { get; private set; }
         public float SegundosEsperandoConteo => _esperaConteo;
+        /// <summary>Segundos que se espera en el punto de encuentro: más si aún viene alguien a quien rescató el jugador.</summary>
+        public float EsperaConteoActual => EscoltasEnCamino > 0 ? Mathf.Max(esperaMaximaConteo, esperaMaximaEscoltas) : esperaMaximaConteo;
+
+        // --- Decano, personal de oficinas y puntos ---
+        public int Puntos { get; private set; }
+        public bool HayDecano { get; private set; }
+        public bool DecanoRescatado { get; private set; }
+        /// <summary>Piso donde está el Decano ("P3"), para los objetivos.</summary>
+        public string PisoDecano { get; private set; } = "P3";
+        public int TotalPersonalOficina { get; private set; }
+        public int PersonalOficinaRescatado { get; private set; }
+        /// <summary>Time.unscaledTime de los últimos puntos ganados (-∞ si ninguno).</summary>
+        public float MomentoUltimosPuntos { get; private set; } = float.NegativeInfinity;
         public IReadOnlyCollection<string> SalidasBloqueadas => _bloqueadas;
         public ResultadoSimulacro Resultado { get; private set; }
 
@@ -118,6 +149,8 @@ namespace FICCT.Core
         public event Action<string> OnSalidaBloqueada;
         /// <summary>Una persona llegó al punto de encuentro (true = era una persona atrapada, salvada).</summary>
         public event Action<bool> OnPersonaLlego;
+        /// <summary>(puntos ganados, motivo): "+100 Decano rescatado".</summary>
+        public event Action<int, string> OnPuntos;
         /// <summary>Mensaje corto para mostrar en pantalla (HUD): "¡Incendio en ...!", "Puerta cerrada: frenas el humo"...</summary>
         public event Action<string> OnAviso;
 
@@ -181,7 +214,7 @@ namespace FICCT.Core
                         // Espera a quienes lo siguen / siguen en camino (con un máximo) antes de cerrar el conteo.
                         EsperandoConteo = PersonasEnCamino > 0 || EscoltasEnCamino > 0;
                         if (EsperandoConteo) _esperaConteo += Time.deltaTime;
-                        if (!EsperandoConteo || _esperaConteo >= esperaMaximaConteo) FinalizarPorLlegada();
+                        if (!EsperandoConteo || _esperaConteo >= EsperaConteoActual) FinalizarPorLlegada();
                     }
                     else
                     {
@@ -244,25 +277,38 @@ namespace FICCT.Core
             Debug.Log($"[GameManager] Evacuación finalizada ({(exito ? "éxito" : "fracaso")}) en {TiempoEvacuacion:0.0} s · " +
                       $"evacuados {r.evacuados}/{r.personas} (no llegaron {r.noLlegaron}) · salvadas {r.salvadas}/{r.atrapadas} · " +
                       $"desorientados guiados {r.desorientadosGuiados} · redirigidos {r.redirigidos} · fuegos apagados {r.fuegosApagados}/{r.fuegosIniciados} · " +
-                      $"puertas contra humo {r.puertasCerradasHumo} · {r.motivoFin}");
+                      $"puertas contra humo {r.puertasCerradasHumo} · puntos {r.puntos} (Decano {(r.decanoRescatado ? "sí" : "no")}, " +
+                      $"personal {r.personalRescatado}/{r.personalOficina}) · {r.motivoFin}");
             OnEvacuacionFinalizada?.Invoke(exito, TiempoEvacuacion);
         }
 
         // ------------------------------------------------------------------ Personas
 
-        /// <summary>Cada NPC se registra al aparecer. 'atrapada' = persona atrapada/herida que hay que rescatar.</summary>
-        public void RegistrarPersona(bool atrapada, bool desorientada = false)
+        /// <summary>Atrapada/herida que hay que rescatar (el Decano es una de ellas).</summary>
+        static bool EsAtrapada(CategoriaPersona c) => c == CategoriaPersona.Atrapada || c == CategoriaPersona.Decano;
+
+        /// <summary>Cada NPC se registra al aparecer, con su categoría y el piso donde está.</summary>
+        public void RegistrarPersona(CategoriaPersona categoria, string piso = null)
         {
-            if (atrapada) TotalAtrapadas++;
+            if (EsAtrapada(categoria)) TotalAtrapadas++;
             else TotalPersonas++;
-            if (desorientada) TotalDesorientados++;
+            switch (categoria)
+            {
+                case CategoriaPersona.Desorientada: TotalDesorientados++; break;
+                case CategoriaPersona.PersonalOficina: TotalPersonalOficina++; break;
+                case CategoriaPersona.Decano:
+                    HayDecano = true;
+                    if (!string.IsNullOrEmpty(piso)) PisoDecano = piso;
+                    break;
+            }
         }
 
         /// <summary>Un NPC llegó al punto de encuentro. Tras finalizar ya no cuenta.</summary>
         /// La salida por la que salió se cuenta aquí, a la vez que Evacuados/Salvadas: cada persona una sola vez y
         /// la suma por salida coincide siempre con esos totales.
-        public void NotificarLlegada(Object quien, bool atrapada, bool guiadoPorJugador, string salida = null)
+        public void NotificarLlegada(Object quien, CategoriaPersona categoria, bool guiadoPorJugador, string salida = null)
         {
+            bool atrapada = EsAtrapada(categoria);
             _escoltas.Remove(quien);
             _enCamino.Remove(quien);
             if (Estado == EstadoSimulacro.Finalizado) return;
@@ -270,7 +316,7 @@ namespace FICCT.Core
             else
             {
                 Evacuados++;
-                if (guiadoPorJugador) DesorientadosGuiados++;
+                if (guiadoPorJugador && categoria == CategoriaPersona.Desorientada) DesorientadosGuiados++;
             }
             if (!string.IsNullOrEmpty(salida))
             {
@@ -278,7 +324,32 @@ namespace FICCT.Core
                 uso.TryGetValue(salida, out int n);
                 uso[salida] = n + 1;
             }
+            if (guiadoPorJugador) PuntuarRescate(categoria);
             OnPersonaLlego?.Invoke(atrapada);
+        }
+
+        /// <summary>Puntos por quien llegó guiado por el jugador (cada persona llega una sola vez).</summary>
+        void PuntuarRescate(CategoriaPersona categoria)
+        {
+            switch (categoria)
+            {
+                case CategoriaPersona.Decano:
+                    DecanoRescatado = true;
+                    SumarPuntos(puntosDecano, "Decano rescatado");
+                    break;
+                case CategoriaPersona.PersonalOficina:
+                    PersonalOficinaRescatado++;
+                    SumarPuntos(puntosPersonalOficina, "Personal de oficina rescatado");
+                    break;
+            }
+        }
+
+        void SumarPuntos(int n, string motivo)
+        {
+            Puntos += n;
+            MomentoUltimosPuntos = Time.unscaledTime;
+            Debug.Log($"[GameManager] +{n} puntos: {motivo} (total {Puntos})");
+            OnPuntos?.Invoke(n, motivo);
         }
 
         /// <summary>Un NPC cambió de salida porque la suya quedó bloqueada.</summary>
@@ -358,6 +429,13 @@ namespace FICCT.Core
             jugadorLlego = JugadorLlego,
             desorientados = TotalDesorientados,
             minimoSalvadas = SalvadasRequeridas,
+            hayDecano = HayDecano,
+            decanoRescatado = DecanoRescatado,
+            personalOficina = TotalPersonalOficina,
+            personalRescatado = PersonalOficinaRescatado,
+            puntosPorDecano = puntosDecano,
+            puntosPorPersonal = puntosPersonalOficina,
+            puntos = Puntos,
             causaMuerte = CausaMuerte,
             motivoFin = MotivoFin,
         };

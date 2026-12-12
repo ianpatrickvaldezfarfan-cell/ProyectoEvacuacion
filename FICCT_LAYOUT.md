@@ -130,7 +130,20 @@ Todas las medidas son ESTIMADAS y deben quedar como variables editables al inici
     con caños metálicos horizontales, bancos largos de madera y mesas, mural de circuitos en una
     pared, basureros de reciclaje. Mira a la cancha y al frente.
 - P2: puerta de vidrio → DIRECCIÓN DE CARRERA (pasillo de oficinas con sillas de espera).
-- P3: puerta de vidrio → DECANATO / VICEDECANATO (recepción con mostrador blanco y oficinas).
+- P3: puerta de vidrio → DECANATO / VICEDECANATO. Tres salas que genera FICCTBuilder.Decanato.cs
+  (la distribución interior es una suposición (?); medidas editables: ZFinOficinaDecano, ZFinRecepcion,
+  XPuertaOficinasP3):
+  - P3_Decanato: RECEPCIÓN / SECRETARÍA en el centro (~9.8 × 5.2 m), donde da la puerta de vidrio.
+    Mostrador blanco, escritorio con PC, archivadores, sillas de espera, cartel "SECRETARÍA",
+    señal de salida sobre la puerta y luz de emergencia.
+  - P3_Oficina_Decano: la más GRANDE (~9.8 × 7.2 m), al lado derecho (estacionamiento). Escritorio
+    ejecutivo con sillón, sofá con mesa baja, mesa de reuniones para 6, banderas de Bolivia y de la
+    FICCT, biblioteca y fotocopiadora. Placa "DECANO" en la hoja de la puerta y cartel encima.
+  - P3_Oficina_Vicedecano (~9.8 × 5.2 m), al lado izquierdo (paseo). Escritorio, mesa de reuniones
+    chica, biblioteca y placa "VICEDECANO".
+  - Personas: el DECANO (Destino_01 de su oficina), el Vicedecano, la secretaria y el secretario.
+  - En el simulacro: fuego en el hall del P3 a los 20 s y en el rincón de la fotocopiadora de la
+    oficina del Decano a los 35 s. La ruta oficinas → puerta de vidrio → escalera queda siempre libre.
 - P4: a la derecha, puerta de vidrio doble → AUDITORIO (cartel "SALÓN AUDITORIO").
   A la izquierda, puertas de vidrio con cartel "LABORATORIOS" → pasillo de laboratorios.
   En el hall del P4 hay algunas mesas con sillas plásticas blancas.

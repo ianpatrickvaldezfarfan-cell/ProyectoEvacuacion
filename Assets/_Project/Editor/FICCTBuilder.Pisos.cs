@@ -1,7 +1,7 @@
 // FICCTBuilder.Pisos.cs — Pisos 1..4 del layout v2 (FICCT_LAYOUT.md §3-4), techo y fachada.
 //   Hall del núcleo: al llegar por la escalera, de frente los 2 ascensores; a la derecha (hacia la fachada delantera)
 //   la zona propia del piso tras puertas de vidrio dobles con banderola (P1: CPD + UAGD + balcón, P2: Dirección de
-//   Carrera, P3: Decanato, P4: Auditorio); a la izquierda las puertas de vidrio esmerilado del pasillo CENTRAL de aulas.
+//   Carrera, P3: Decanato con la oficina del Decano, P4: Auditorio); a la izquierda las puertas de vidrio esmerilado del pasillo CENTRAL de aulas.
 //   Aulas a ambos lados (numeración piso*10+n: pares a la derecha, impares a la izquierda; x7 y x8 más pequeñas;
 //   en P1/P2 la Sala de Descanso ocupa el lugar de la x7). Al final: Hombres a la izquierda, Mujeres a la derecha.
 
@@ -75,11 +75,12 @@ namespace FICCT.EditorTools
             else
             {
                 string nombre = p < ZonaPropiaPorPiso.Length && ZonaPropiaPorPiso[p] != "" ? ZonaPropiaPorPiso[p] : "Oficinas";
-                var z = NuevaSala(piso, np + "_" + nombre, T, T, XNucleo0, W - T, y);
+                bool decanato = nombre == "Decanato"; // tres salas propias (FICCTBuilder.Decanato.cs)
+                var z = decanato ? ConstruirDecanato(piso, est, p) : NuevaSala(piso, np + "_" + nombre, T, T, XNucleo0, W - T, y);
+                if (decanato) limFrente = new List<float> { 0f, ZFinOficinaDecano, ZFinRecepcion, W };
                 huecosNucleo0.Add(Puerta(z, false, ZEntrada, XNucleo0, -1, AnchoPuertaVidrio, true, mVidrio, mAluminio, true));
                 if (p == PisoAuditorio) { AmueblarAuditorio(z); salasConCortina.Add(z); limFrente = new List<float>(); }
-                else if (nombre == "Decanato") AmueblarDecanato(z);
-                else AmueblarDireccion(z);
+                else if (!decanato) AmueblarDireccion(z);
             }
             if (p < CartelZonaPropia.Length && CartelZonaPropia[p] != "")
                 CartelSobrePuerta(hall.T, "Cartel_Zona_Propia", CartelZonaPropia[p], V(XNucleo0 + T / 2f, y, ZEntrada), Vector3.right, 2.6f,

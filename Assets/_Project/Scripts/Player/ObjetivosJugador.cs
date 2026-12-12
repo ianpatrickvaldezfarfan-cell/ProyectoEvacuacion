@@ -29,6 +29,10 @@ namespace FICCT.Jugador
                     if (humo != null && humo.ExposicionJugador > 0.15f) return "¡Sal del humo! Agáchate (C) y busca aire limpio";
                     if (gm.EsperandoConteo) return "Espera en el punto de encuentro a los que vienen";
                     if (gm.EscoltasEnCamino > 0) return "Lleva a quienes te siguen al punto de encuentro";
+                    if (gm.HayDecano && !gm.DecanoRescatado)
+                        return gm.Salvadas >= gm.SalvadasRequeridas
+                            ? $"Rescata al Decano ({gm.PisoDecano}) o evacúa al punto de encuentro"
+                            : $"Rescata al Decano ({gm.PisoDecano})";
                     if (gm.Salvadas < gm.SalvadasRequeridas) return $"Rescata a las personas atrapadas ({gm.Salvadas}/{gm.TotalAtrapadas})";
                     return "Evacúa al punto de encuentro";
                 default:
@@ -46,6 +50,11 @@ namespace FICCT.Jugador
                 l.Add(new Tarea("Opcional: activa la alarma en un pulsador rojo (E)", gm.AlarmaActivadaPorJugador));
                 return l;
             }
+            if (gm.HayDecano)
+                l.Add(new Tarea($"Rescata al Decano en su oficina ({gm.PisoDecano}) · {gm.puntosDecano} pts", gm.DecanoRescatado));
+            if (gm.TotalPersonalOficina > 0)
+                l.Add(new Tarea($"Ayuda al personal de las oficinas ({gm.PersonalOficinaRescatado}/{gm.TotalPersonalOficina}) · {gm.puntosPersonalOficina} pts c/u",
+                    gm.PersonalOficinaRescatado >= gm.TotalPersonalOficina));
             l.Add(new Tarea($"Rescata a las personas atrapadas ({gm.Salvadas}/{gm.TotalAtrapadas}, mínimo {gm.SalvadasRequeridas})",
                 gm.Salvadas >= gm.SalvadasRequeridas));
             if (gm.TotalDesorientados > 0)

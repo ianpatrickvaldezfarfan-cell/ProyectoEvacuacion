@@ -325,26 +325,6 @@ namespace FICCT.EditorTools
             Destino(s, s.X0 + 3.4f, s.Z0 + 3.2f);
         }
 
-        /// <summary>Decanato / Vicedecanato: recepción con mostrador blanco y dos oficinas con mesa de reuniones.</summary>
-        static void AmueblarDecanato(Sala s)
-        {
-            Mueble(s, "Mostrador_Blanco", s.X1 - 2.0f, ZEntrada + 2.2f, 0, 0.6f, 1.05f, 2.4f, mMesaBlanca);
-            Mueble(s, "Mostrador_Blanco_L", s.X1 - 2.9f, ZEntrada + 3.2f, 0, 1.4f, 1.05f, 0.5f, mMesaBlanca);
-            foreach (float z in new[] { s.Z0 + 2.4f, s.Z1 - 2.4f })
-            {
-                Mueble(s, "Escritorio", s.X0 + 1.8f, z, 0, 0.8f, 0.75f, 1.6f, mMadera);
-                Computadora(s, s.X0 + 1.8f, z, true);
-                Silla(s, s.X0 + 1.1f, z);
-                Silla(s, s.X0 + 2.7f, z - 0.45f, mSillaBlanca);
-                Silla(s, s.X0 + 2.7f, z + 0.45f, mSillaBlanca);
-            }
-            Mueble(s, "Mesa_Reuniones", s.X0 + 4.5f, ZEntrada, 0, 2.2f, 0.75f, 1.0f, mMadera);
-            Destino(s, s.X1 - 1.2f, ZEntrada);
-            Destino(s, s.X0 + 3.6f, s.Z0 + 3.6f);
-            Destino(s, s.X0 + 3.6f, s.Z1 - 3.6f);
-            Destino(s, s.X0 + 6.5f, ZEntrada - 1.2f);
-        }
-
         // ------------------------------------------------------------------ baños
         static void AmueblarBano(Sala s, bool hombres)
         {

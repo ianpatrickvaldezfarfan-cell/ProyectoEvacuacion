@@ -19,12 +19,17 @@ namespace FICCT.Jugador
         [Tooltip("Segundos que se muestran los avisos grandes")] public float duracionAviso = 6f;
 
         GUIStyle _centro, _esquina, _alerta, _sombra, _sombraEsquina, _sombraAlerta, _avisoEstilo, _sombraAviso, _miraAviso, _chico, _chicoOscuro, _grande,
-            _objTitulo, _objPrincipal, _objTarea;
+            _objTitulo, _objPrincipal, _objTarea, _puntos, _flotante, _sombraFlotante;
         GameManager _gm;
         SaludJugador _salud;
         ExtintorJugador _ext;
         string _aviso;
         float _avisoHasta;
+        // Avisos flotantes de puntos ("+100 Decano rescatado"): suben y se desvanecen; si coinciden varios, se apilan.
+        public const float DuracionFlotante = 3.5f;
+        readonly List<(string texto, float inicio)> _flotantes = new List<(string, float)>();
+        /// <summary>Textos flotantes visibles ahora (para las pruebas).</summary>
+        public IEnumerable<string> FlotantesVisibles { get { foreach (var f in _flotantes) if (Time.unscaledTime - f.inicio < DuracionFlotante) yield return f.texto; } }
 
         static float _escala = 1f;
         float _escalaEstilos = -1f;
@@ -47,6 +52,7 @@ namespace FICCT.Jugador
             {
                 _gm.OnSalidaBloqueada += AlBloquearse;
                 _gm.OnAviso += MostrarAviso;
+                _gm.OnPuntos += MostrarPuntos;
             }
         }
 
@@ -56,8 +62,11 @@ namespace FICCT.Jugador
             {
                 _gm.OnSalidaBloqueada -= AlBloquearse;
                 _gm.OnAviso -= MostrarAviso;
+                _gm.OnPuntos -= MostrarPuntos;
             }
         }
+
+        void MostrarPuntos(int puntos, string motivo) => _flotantes.Add(($"+{puntos} {motivo}", Time.unscaledTime));
 
         void AlBloquearse(string salida)
         {
@@ -103,9 +112,14 @@ namespace FICCT.Jugador
             _objTitulo.normal.textColor = new Color(1f, 0.72f, 0.25f);
             _objPrincipal = new GUIStyle(_esquina) { fontSize = 18, wordWrap = true };
             _objPrincipal.normal.textColor = Color.white;
-            _objTarea = new GUIStyle(_chico) { fontSize = 14, fontStyle = FontStyle.Normal, wordWrap = true };
+            _objTarea = new GUIStyle(_chico) { fontSize = 14, fontStyle = FontStyle.Normal, wordWrap = true,
+                padding = new RectOffset(0, 0, 2, 0), clipping = TextClipping.Overflow }; // sin recortar las letras en ventanas chicas
+            _puntos = new GUIStyle(_esquina) { fontSize = 22 };
+            _puntos.normal.textColor = new Color(1f, 0.82f, 0.25f);
+            _flotante = new GUIStyle(_centro) { fontSize = 34 };
+            _sombraFlotante = new GUIStyle(_flotante);
             foreach (var e in new[] { _centro, _esquina, _alerta, _sombra, _sombraEsquina, _sombraAlerta, _avisoEstilo, _sombraAviso, _miraAviso,
-                                       _chico, _chicoOscuro, _grande, _objTitulo, _objPrincipal, _objTarea })
+                                       _chico, _chicoOscuro, _grande, _objTitulo, _objPrincipal, _objTarea, _puntos, _flotante, _sombraFlotante })
                 _estilosBase.Add((e, e.fontSize));
         }
 
@@ -241,10 +255,17 @@ namespace FICCT.Jugador
                 var rc = new Rect(16f, 42f, anchoIzq, 28f);
                 Etiqueta(new Rect(rc.x + 1, rc.y + 1, rc.width, rc.height), conteo, _sombraEsquina);
                 Etiqueta(rc, conteo, _esquina);
+                if (gm.HayDecano || gm.TotalPersonalOficina > 0)
+                {
+                    var rp = new Rect(16f, 70f, anchoIzq, 32f);
+                    Etiqueta(new Rect(rp.x + 1, rp.y + 1, rp.width, rp.height), $"Puntos: {gm.Puntos}", _sombraAlerta);
+                    Etiqueta(rp, $"Puntos: {gm.Puntos}", _puntos);
+                }
             }
+            DibujarFlotantes(w, h);
             if (gm.Estado == EstadoSimulacro.Emergencia && gm.EsperandoConteo)
                 Sombreado(new Rect(0, h * 0.3f, w, 30f),
-                    $"Esperando a los que vienen detrás… ({Mathf.CeilToInt(gm.esperaMaximaConteo - gm.SegundosEsperandoConteo)} s)", _centro);
+                    $"Esperando a los que vienen detrás… ({Mathf.Max(0, Mathf.CeilToInt(gm.EsperaConteoActual - gm.SegundosEsperandoConteo))} s)", _centro);
 
             // Aviso grande
             var aviso = AvisoVisible;
@@ -286,6 +307,22 @@ namespace FICCT.Jugador
 
             if (Cursor.lockState != CursorLockMode.Locked)
                 Etiqueta(new Rect(16f, h - 110f, w, 30f), "Cursor libre: haz clic en la vista para volver a controlar", _esquina);
+        }
+
+        void DibujarFlotantes(float w, float h)
+        {
+            _flotantes.RemoveAll(f => Time.unscaledTime - f.inicio >= DuracionFlotante);
+            for (int i = 0; i < _flotantes.Count; i++)
+            {
+                float t = (Time.unscaledTime - _flotantes[i].inicio) / DuracionFlotante;
+                float alfa = Mathf.Clamp01(t / 0.06f) * Mathf.Clamp01((1f - t) / 0.3f);
+                // Sube desde el centro; los que llegan juntos quedan uno debajo de otro.
+                var r = new Rect(0, h * 0.44f - 70f * t + (i - (_flotantes.Count - 1)) * 44f, w, 44f);
+                _flotante.normal.textColor = new Color(1f, 0.85f, 0.2f, alfa);
+                _sombraFlotante.normal.textColor = new Color(0f, 0f, 0f, 0.8f * alfa);
+                Etiqueta(new Rect(r.x + 2, r.y + 2, r.width, r.height), _flotantes[i].texto, _sombraFlotante);
+                Etiqueta(r, _flotantes[i].texto, _flotante);
+            }
         }
 
         static void Rellenar(Rect r, Color c)

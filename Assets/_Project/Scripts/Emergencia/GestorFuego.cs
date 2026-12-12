@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using FICCT.Core;
 using FICCT.Jugador;
+using FICCT.NPC;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -16,6 +17,9 @@ namespace FICCT.Emergencia
     ///     en orden de distancia por el NavMesh desde el origen: el laboratorio, el pasillo de P4, la escalera
     ///     y luego P3. El frente solo avanza desde fuegos activos (si los apagas, se detiene).
     ///  4. Aparecen fuegos pequeños sueltos en otros pisos (para usar el extintor).
+    ///  5. Zona del Decanato (P3): a su hora se encienden los 'fuegosProgramados' (hall del P3 y oficina del Decano), para
+    ///     que el rescate tenga riesgo. Ningún fuego se enciende a menos de 'margenRutaOficinas' de la ruta de las
+    ///     personas de esas oficinas a la escalera: siempre pueden salir.
     /// También aplica el daño por cercanía al fuego sobre el jugador. Todo se busca por nombre de sala.
     /// </summary>
     public class GestorFuego : MonoBehaviour
@@ -55,6 +59,28 @@ namespace FICCT.Emergencia
         public bool sueltosCrecen = false;
         [Min(1)] public float sueltosHastaGrande = 120f;
 
+        [System.Serializable]
+        public class FuegoProgramado
+        {
+            public string sala;
+            [Tooltip("Segundos tras iniciar la emergencia")] [Min(0)] public float segundos;
+            [Tooltip("Segundos hasta que pasa a grande si nadie lo apaga")] [Min(1)] public float hastaGrande = 40f;
+            [Tooltip("Aviso en pantalla al encenderse (vacío = ninguno)")] public string aviso = "";
+            public FuegoProgramado() { }
+            public FuegoProgramado(string sala, float segundos, float hastaGrande, string aviso)
+            { this.sala = sala; this.segundos = segundos; this.hastaGrande = hastaGrande; this.aviso = aviso; }
+        }
+
+        [Header("Riesgo en las oficinas del Decanato (P3)")]
+        [Tooltip("Fuegos que se encienden a una hora fija, en el punto de la sala más alejado de la ruta de salida de las oficinas")]
+        public List<FuegoProgramado> fuegosProgramados = new List<FuegoProgramado>
+        {
+            new FuegoProgramado("P3_Hall_Escalera", 20f, 45f, "¡El fuego llegó al P3!"),
+            new FuegoProgramado("P3_Oficina_Decano", 35f, 60f, "¡Fuego en la oficina del Decano (P3)!"),
+        };
+        [Tooltip("Distancia mínima (m) de cualquier fuego a la ruta oficinas del P3 → escalera (recorte de un fuego grande: 1.3 m)")]
+        [Min(0)] public float margenRutaOficinas = 2.4f;
+
         [Header("Daño al jugador")]
         public float radioDanoGrande = 2.6f;
         public float danoGrande = 35f;          // por segundo, junto al fuego
@@ -68,6 +94,9 @@ namespace FICCT.Emergencia
 
         class Candidato { public Vector3 pos; public string sala; public float dist; public bool usado, rumbo; }
         readonly List<Candidato> _candidatos = new List<Candidato>();
+        readonly List<Vector3[]> _rutasOficinas = new List<Vector3[]>();
+        /// <summary>Rutas protegidas: del Decano y el personal de oficinas a la escalera (para las pruebas).</summary>
+        public IReadOnlyList<Vector3[]> RutasOficinas => _rutasOficinas;
 
         GameManager _gm;
         SaludJugador _salud;
@@ -98,7 +127,9 @@ namespace FICCT.Emergencia
         {
             if (Iniciado) return;
             Iniciado = true;
+            PrepararRutasOficinas(); // antes de que ningún fuego recorte el NavMesh
             StartCoroutine(Incendio());
+            foreach (var f in fuegosProgramados) StartCoroutine(EncenderProgramado(f));
             StartCoroutine(FuegosSueltos());
         }
 
@@ -142,11 +173,55 @@ namespace FICCT.Emergencia
             }
         }
 
+        // ------------------------------------------------------------------ oficinas del Decanato (P3)
+
+        /// <summary>Guarda la ruta de cada persona de las oficinas (Decano y personal, ya quietos) al exterior, solo el tramo de su piso.</summary>
+        void PrepararRutasOficinas()
+        {
+            _rutasOficinas.Clear();
+            var meta = EdificioFICCT.Destinos(EdificioFICCT.SalidaEmergencia);
+            if (meta.Length == 0 || !NavMesh.SamplePosition(meta[0].position, out var m, 2f, NavMesh.AllAreas)) return;
+            var ruta = new NavMeshPath();
+            foreach (var p in PersonaNPC.Todas)
+            {
+                if (p.rol != RolNPC.Decano && p.rol != RolNPC.PersonalOficina) continue;
+                if (!NavMesh.SamplePosition(p.transform.position, out var h, 1.5f, NavMesh.AllAreas)) continue;
+                if (NavMesh.CalculatePath(h.position, m.position, NavMesh.AllAreas, ruta) && ruta.status == NavMeshPathStatus.PathComplete)
+                    _rutasOficinas.Add(ruta.corners);
+                else Debug.LogWarning($"[GestorFuego] {p.name} no tiene ruta al exterior.", p);
+            }
+        }
+
+        bool EnRutaOficinas(Vector3 p) => _rutasOficinas.Any(r => DistanciaARuta(p, r) < margenRutaOficinas);
+
+        IEnumerator EncenderProgramado(FuegoProgramado f)
+        {
+            if (f.segundos > 0f) yield return new WaitForSeconds(f.segundos);
+            if (!EnEmergencia) yield break;
+            // El Destino de la sala más alejado de la ruta de las oficinas, que no esté junto a la escalera ni a otro fuego.
+            var tramos = TramosEscalera();
+            Vector3? mejor = null;
+            float lejos = margenRutaOficinas;
+            foreach (var d in EdificioFICCT.Destinos(f.sala))
+            {
+                if (!NavMesh.SamplePosition(d.position, out var h, 1f, NavMesh.AllAreas) || JuntoAEscalera(h.position, tramos)) continue;
+                var pos = EsCirculacion(f.sala) ? ContraLaPared(h.position) : h.position;
+                if (Fuegos.Any(o => !o.Apagado && (o.transform.position - pos).sqrMagnitude < separacionMinima * separacionMinima)) continue;
+                float dist = _rutasOficinas.Count == 0 ? margenRutaOficinas + 1f : _rutasOficinas.Min(r => DistanciaARuta(pos, r));
+                if (dist > lejos) { lejos = dist; mejor = pos; }
+            }
+            if (mejor == null) { Debug.Log($"[GestorFuego] Fuego programado en {f.sala}: sin un punto seguro (o ya hay fuego ahí)."); yield break; }
+            // No propaga: la propagación general sigue dependiendo del frente que baja del P4.
+            NuevoFuego(mejor.Value, f.sala, f.hastaGrande, false, true, -1f);
+            Debug.Log($"[GestorFuego] Fuego en {f.sala} a {lejos:0.0} m de la ruta de las oficinas.");
+            if (!string.IsNullOrEmpty(f.aviso)) _gm?.Avisar(f.aviso);
+        }
+
         void PrepararCandidatos(Vector3 origen)
         {
             _candidatos.Clear();
             var tramos = TramosEscalera();
-            int excluidos = 0;
+            int excluidos = 0, enOficinas = 0;
             var ruta = new NavMeshPath();
             foreach (var piso in pisosPropagacion)
                 foreach (var sala in EdificioFICCT.SalasConPrefijo(piso + "_"))
@@ -157,6 +232,7 @@ namespace FICCT.Emergencia
                         if (!NavMesh.SamplePosition(d.position, out var h, 1f, NavMesh.AllAreas)) continue;
                         if (JuntoAEscalera(h.position, tramos)) { excluidos++; continue; }
                         var pos = EsCirculacion(sala.name) ? ContraLaPared(h.position) : h.position;
+                        if (EnRutaOficinas(pos)) { enOficinas++; continue; }
                         if (!NavMesh.CalculatePath(origen, pos, NavMesh.AllAreas, ruta) || ruta.status != NavMeshPathStatus.PathComplete) continue;
                         float l = 0f;
                         var c = ruta.corners;
@@ -176,7 +252,7 @@ namespace FICCT.Emergencia
             foreach (var c in _candidatos)
                 c.rumbo = c.dist <= meta.dist + 0.1f && DistanciaARuta(c.pos, esquinas) <= desvioRuta;
             Debug.Log($"[GestorFuego] {_candidatos.Count} puntos de propagación ({_candidatos.Count(c => c.rumbo)} en la ruta a {hallDestino}, " +
-                      $"{excluidos} descartados junto a la escalera). Primeros: " +
+                      $"{excluidos} descartados junto a la escalera, {enOficinas} en la ruta de las oficinas del P3). Primeros: " +
                       string.Join(", ", _candidatos.Take(10).Select(c => $"{c.sala}({c.dist:0}m{(c.rumbo ? ",R" : "")})")));
         }
 

@@ -37,6 +37,7 @@ namespace FICCT.EditorTools
         static readonly Color32 ColMuro = new Color32(55, 58, 64, 255);
         static readonly Color32 ColCirculacion = new Color32(252, 236, 180, 255);
         static readonly Color32 ColSala = new Color32(200, 216, 232, 255);
+        static readonly Color32 ColCartelDecano = new Color32(40, 84, 168, 255);
         static readonly Color32 ColBordeSala = new Color32(95, 100, 110, 255);
         static readonly Color32 ColAscensor = new Color32(160, 160, 165, 255);
         static readonly Color32 ColVerde = new Color32(30, 150, 75, 255);
@@ -222,6 +223,13 @@ namespace FICCT.EditorTools
             float xDiv = (TramoAX1 + TramoBX0) / 2f;
             lz.Linea(lz.APixel(xDiv, EscZIni), lz.APixel(xDiv, EscZDesc), 3f, ColBlanco);
             et.Add(new EtiquetaMapa("ESCALERA", 0, 0, Rect.MinMaxRect(TramoAX0, EscZDesc, TramoBX1, W - T)));
+
+            var oficinaDecano = salas.FirstOrDefault(s => s.Nombre.EndsWith("_Oficina_Decano"));
+            if (oficinaDecano != null)
+            {
+                lz.Rect(oficinaDecano.X0, oficinaDecano.Z0, oficinaDecano.X1, oficinaDecano.Z1, ColCartelDecano);
+                et.Add(new EtiquetaMapa("DECANO", 0, 0, Rect.MinMaxRect(oficinaDecano.X0 + 0.5f, oficinaDecano.Z0 + 1f, oficinaDecano.X1 - 0.5f, oficinaDecano.Z1 - 1f)));
+            }
 
             lz.Borde(0, 0, L, W, 4f, ColMuro);
 

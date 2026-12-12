@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using FICCT.Core;
 using TMPro;
 using UnityEngine;
@@ -21,8 +22,11 @@ namespace FICCT.NPC
             public string sala;
             public RolNPC rol = RolNPC.Normal;
             [Min(1)] public int cantidad = 1;
+            [Tooltip("Cargo para la etiqueta (\"Decano\", \"Secretaria\"...); vacío = sin etiqueta")] public string cargo = "";
+            [Tooltip("Número del Destino donde empieza (1 = Destino_01); 0 = uno al azar")] [Min(0)] public int destino = 0;
             public GrupoNPC() { }
-            public GrupoNPC(string sala, int cantidad = 1, RolNPC rol = RolNPC.Normal) { this.sala = sala; this.cantidad = cantidad; this.rol = rol; }
+            public GrupoNPC(string sala, int cantidad = 1, RolNPC rol = RolNPC.Normal, string cargo = "", int destino = 0)
+            { this.sala = sala; this.cantidad = cantidad; this.rol = rol; this.cargo = cargo; this.destino = destino; }
         }
 
         [Tooltip("Dónde aparece cada persona al empezar. 'sala' es el nombre exacto en FICCT_Edificio (ej. P2_Aula_23).")]
@@ -87,7 +91,7 @@ namespace FICCT.NPC
             new GrupoNPC("P2_Direccion_Carrera"), new GrupoNPC("P2_Sala_Descanso"),
             // P3
             new GrupoNPC("P3_Aula_31"), new GrupoNPC("P3_Aula_33"), new GrupoNPC("P3_Aula_35"), new GrupoNPC("P3_Aula_36"),
-            new GrupoNPC("P3_Aula_37"), new GrupoNPC("P3_Decanato"),
+            new GrupoNPC("P3_Aula_37"),
             // P4
             new GrupoNPC("P4_Lab_41"), new GrupoNPC("P4_Lab_43"), new GrupoNPC("P4_Lab_45"), new GrupoNPC("P4_Lab_46"),
             new GrupoNPC("P4_Auditorio", 2),
@@ -97,6 +101,16 @@ namespace FICCT.NPC
             new GrupoNPC("P3_Bano_Hombres", 1, RolNPC.Atrapado),
             new GrupoNPC("P4_Lab_44", 1, RolNPC.Atrapado),
             new GrupoNPC("PB_Biblioteca", 1, RolNPC.Atrapado),
+            // Oficinas del Decanato (P3)
+        }.Concat(GruposDecanato()).ToList();
+
+        /// <summary>El Decano en su oficina y el personal de las oficinas del P3 (modificación pedida por el docente).</summary>
+        public static List<GrupoNPC> GruposDecanato() => new List<GrupoNPC>
+        {
+            new GrupoNPC("P3_Oficina_Decano", 1, RolNPC.Decano, "Decano", 1),
+            new GrupoNPC("P3_Oficina_Vicedecano", 1, RolNPC.PersonalOficina, "Vicedecano", 1),
+            new GrupoNPC("P3_Decanato", 1, RolNPC.PersonalOficina, "Secretaria", 1),
+            new GrupoNPC("P3_Decanato", 1, RolNPC.PersonalOficina, "Secretario", 2),
         };
 
         // Iteraciones de búsqueda de rutas por frame (Unity usa 100): una ruta del P4 al exterior recorre miles de polígonos
@@ -124,7 +138,14 @@ namespace FICCT.NPC
                     Debug.LogWarning($"[GestorNPCs] La sala '{g.sala}' no existe o no tiene Destinos.", this);
                     continue;
                 }
-                for (int i = 0; i < g.cantidad; i++)
+                if (g.destino > 0 && g.destino <= destinos.Count)
+                {
+                    // Puesto fijo (Decano, secretaría...): primero ese; el resto del grupo, al azar.
+                    var fijo = Crear(++indice, g, destinos[g.destino - 1].position);
+                    if (fijo != null) Personas.Add(fijo);
+                    destinos.RemoveAt(g.destino - 1);
+                }
+                for (int i = g.destino > 0 ? 1 : 0; i < g.cantidad; i++)
                 {
                     // Destinos distintos dentro del grupo mientras alcancen.
                     if (destinos.Count == 0) destinos.AddRange(EdificioFICCT.Destinos(g.sala));
@@ -207,8 +228,10 @@ namespace FICCT.NPC
             obs.carving = false;
             obs.enabled = false;
 
-            CrearCuerpo(go.transform, g.rol);
-            CrearIndicador(go.transform, g.rol == RolNPC.Atrapado);
+            bool herido = g.rol == RolNPC.Atrapado || g.rol == RolNPC.Decano;
+            CrearCuerpo(go.transform, g);
+            CrearIndicador(go.transform, herido);
+            if (!string.IsNullOrEmpty(g.cargo)) CrearEtiqueta(go.transform, g.cargo, g.rol == RolNPC.Decano);
 
             var ag = go.AddComponent<NavMeshAgent>();
             ag.radius = 0.28f;
@@ -224,13 +247,14 @@ namespace FICCT.NPC
             var npc = go.AddComponent<PersonaNPC>();
             npc.rol = g.rol;
             npc.salaInicial = g.sala;
+            npc.cargo = g.cargo;
             npc.velocidadRutina = Random.Range(velocidadRutina.x, velocidadRutina.y);
             npc.velocidadEvacuacion = Random.Range(velocidadEvacuacion.x, velocidadEvacuacion.y);
             npc.retrasoReaccion = Random.Range(retrasoReaccion.x, retrasoReaccion.y);
             npc.probRutaCorta = probRutaCorta;
-            npc.velocidadSiguiendo = g.rol == RolNPC.Atrapado ? velocidadSiguiendoHerido : velocidadSiguiendo;
+            npc.velocidadSiguiendo = herido ? velocidadSiguiendoHerido : velocidadSiguiendo;
             npc.distanciaIndicador = distanciaIndicador;
-            if (g.rol == RolNPC.Atrapado)
+            if (herido)
             {
                 // Voz 3D "¡Ayuda!" a la altura de la cabeza (tumbada, la cabeza queda hacia +Z).
                 var voz = new GameObject("Voz", typeof(AudioSource), typeof(AudioLowPassFilter));
@@ -243,10 +267,12 @@ namespace FICCT.NPC
 
         // ------------------------------------------------------------------ Cuerpo con primitivas
 
-        void CrearCuerpo(Transform raiz, RolNPC rol)
+        void CrearCuerpo(Transform raiz, GrupoNPC g)
         {
             var modelo = new GameObject("Modelo").transform;
             modelo.SetParent(raiz, false);
+            if (g.rol == RolNPC.Decano) { CuerpoDecano(modelo); return; }
+            if (g.rol == RolNPC.PersonalOficina) { CuerpoOficina(modelo, g.cargo); return; }
 
             var ropa = Ropa[Random.Range(0, Ropa.Length)];
             var piel = Piel[Random.Range(0, Piel.Length)];
@@ -261,7 +287,70 @@ namespace FICCT.NPC
             Parte(PrimitiveType.Cube, "Visor", modelo, new Vector3(0f, 1.63f, 0.115f), new Vector3(0.16f, 0.05f, 0.04f), new Color(0.08f, 0.08f, 0.1f));
         }
 
-        void Parte(PrimitiveType tipo, string nombre, Transform padre, Vector3 pos, Vector3 escala, Color color)
+        static readonly Color Cabello = new Color(0.05f, 0.04f, 0.04f);
+
+        /// <summary>
+        /// Decano: más alto y robusto, traje gris muy oscuro con solapas, camisa gris clara abierta sin corbata, pantalón
+        /// oscuro, tez morena, cabello corto negro y bigote corto. +Z es el frente.
+        /// </summary>
+        void CuerpoDecano(Transform m)
+        {
+            var traje = new Color(0.07f, 0.07f, 0.08f);
+            var solapa = new Color(0.12f, 0.12f, 0.135f);
+            var camisa = new Color(0.76f, 0.77f, 0.79f);
+            var pantalon = new Color(0.05f, 0.05f, 0.065f);
+            var piel = new Color(0.50f, 0.33f, 0.22f);
+            var zapato = new Color(0.02f, 0.02f, 0.02f);
+            m.localScale = Vector3.one * 1.12f; // las demás personas: 0.92-1.06
+
+            foreach (float x in new[] { -0.1f, 0.1f })
+            {
+                Parte(PrimitiveType.Cube, "Pierna", m, new Vector3(x, 0.42f, 0f), new Vector3(0.17f, 0.74f, 0.22f), pantalon);
+                Parte(PrimitiveType.Cube, "Zapato", m, new Vector3(x, 0.04f, 0.04f), new Vector3(0.15f, 0.08f, 0.3f), zapato);
+            }
+            Parte(PrimitiveType.Cube, "Saco", m, new Vector3(0f, 0.84f, 0f), new Vector3(0.45f, 0.26f, 0.31f), traje);
+            Parte(PrimitiveType.Capsule, "Cuerpo", m, new Vector3(0f, 1.1f, 0f), new Vector3(0.58f, 0.4f, 0.37f), traje);
+            foreach (float s in new[] { -1f, 1f })
+            {
+                Parte(PrimitiveType.Capsule, "Brazo", m, new Vector3(0.32f * s, 1.05f, 0f), new Vector3(0.15f, 0.32f, 0.16f), traje);
+                Parte(PrimitiveType.Sphere, "Mano", m, new Vector3(0.32f * s, 0.71f, 0.01f), new Vector3(0.11f, 0.13f, 0.11f), piel);
+                // Solapas en V sobre la camisa
+                Parte(PrimitiveType.Cube, "Solapa", m, new Vector3(0.085f * s, 1.2f, 0.183f), new Vector3(0.07f, 0.34f, 0.025f), solapa, 16f * s);
+                Parte(PrimitiveType.Cube, "Cuello_Camisa", m, new Vector3(0.043f * s, 1.425f, 0.142f), new Vector3(0.04f, 0.115f, 0.022f), camisa, -24f * s, -38f);
+                Parte(PrimitiveType.Sphere, "Ojo", m, new Vector3(0.05f * s, 1.64f, 0.118f), new Vector3(0.032f, 0.026f, 0.02f), Cabello);
+                Parte(PrimitiveType.Cube, "Ceja", m, new Vector3(0.052f * s, 1.678f, 0.117f), new Vector3(0.055f, 0.012f, 0.02f), Cabello);
+                Parte(PrimitiveType.Sphere, "Oreja", m, new Vector3(0.13f * s, 1.6f, 0f), new Vector3(0.035f, 0.07f, 0.05f), piel);
+            }
+            Parte(PrimitiveType.Cube, "Camisa", m, new Vector3(0f, 1.1975f, 0.17f), new Vector3(0.13f, 0.355f, 0.03f), camisa);
+            // La camisa sigue la curva del pecho (inclinada 38°) y queda abierta en el cuello, sin corbata
+            Parte(PrimitiveType.Cube, "Camisa_Alta", m, new Vector3(0f, 1.405f, 0.142f), new Vector3(0.12f, 0.12f, 0.03f), camisa, 0f, -38f);
+            Parte(PrimitiveType.Cube, "Cuello_Abierto", m, new Vector3(0f, 1.438f, 0.128f), new Vector3(0.06f, 0.08f, 0.034f), piel, 0f, -38f);
+            Parte(PrimitiveType.Cylinder, "Cuello", m, new Vector3(0f, 1.45f, 0f), new Vector3(0.13f, 0.05f, 0.13f), piel);
+            Parte(PrimitiveType.Sphere, "Cabeza", m, new Vector3(0f, 1.6f, 0f), new Vector3(0.26f, 0.29f, 0.26f), piel);
+            Parte(PrimitiveType.Sphere, "Cabello", m, new Vector3(0f, 1.655f, -0.022f), new Vector3(0.275f, 0.225f, 0.265f), Cabello);
+            Parte(PrimitiveType.Sphere, "Nariz", m, new Vector3(0f, 1.6f, 0.135f), new Vector3(0.035f, 0.05f, 0.04f), piel);
+            Parte(PrimitiveType.Cube, "Bigote", m, new Vector3(0f, 1.562f, 0.125f), new Vector3(0.085f, 0.018f, 0.025f), Cabello);
+        }
+
+        /// <summary>Personal de oficina: ropa formal (camisa o blusa clara y pantalón oscuro) y cabello; el resto, como los demás.</summary>
+        void CuerpoOficina(Transform m, string cargo)
+        {
+            bool vice = cargo == "Vicedecano", melena = cargo == "Secretaria";
+            var piel = Piel[Random.Range(1, 4)];
+            var torso = vice ? new Color(0.16f, 0.20f, 0.34f) : melena ? new Color(0.55f, 0.13f, 0.22f) : new Color(0.62f, 0.74f, 0.86f);
+            var camisa = new Color(0.92f, 0.92f, 0.92f);
+            m.localScale = Vector3.one * (melena ? 0.95f : 1.02f);
+            Parte(PrimitiveType.Cube, "Piernas", m, new Vector3(0f, 0.38f, 0f), new Vector3(0.34f, 0.76f, 0.22f), new Color(0.11f, 0.11f, 0.14f));
+            Parte(PrimitiveType.Capsule, "Cuerpo", m, new Vector3(0f, 1.1f, 0f), new Vector3(0.48f, 0.4f, 0.3f), torso);
+            if (vice) Parte(PrimitiveType.Cube, "Camisa", m, new Vector3(0f, 1.2f, 0.14f), new Vector3(0.1f, 0.34f, 0.03f), camisa);
+            Parte(PrimitiveType.Cube, "Credencial", m, new Vector3(0.11f, 1.14f, 0.145f), new Vector3(0.07f, 0.09f, 0.015f), camisa);
+            Parte(PrimitiveType.Sphere, "Cabeza", m, new Vector3(0f, 1.6f, 0f), new Vector3(0.25f, 0.27f, 0.25f), piel);
+            Parte(PrimitiveType.Sphere, "Cabello", m, new Vector3(0f, 1.645f, -0.025f), new Vector3(0.27f, 0.23f, 0.26f), Cabello);
+            if (melena) Parte(PrimitiveType.Cube, "Melena", m, new Vector3(0f, 1.49f, -0.1f), new Vector3(0.23f, 0.28f, 0.07f), Cabello);
+            Parte(PrimitiveType.Cube, "Visor", m, new Vector3(0f, 1.61f, 0.115f), new Vector3(0.15f, 0.035f, 0.035f), new Color(0.08f, 0.08f, 0.1f));
+        }
+
+        void Parte(PrimitiveType tipo, string nombre, Transform padre, Vector3 pos, Vector3 escala, Color color, float giroZ = 0f, float giroX = 0f)
         {
             var go = GameObject.CreatePrimitive(tipo);
             go.name = nombre;
@@ -269,6 +358,7 @@ namespace FICCT.NPC
             go.transform.SetParent(padre, false);
             go.transform.localPosition = pos;
             go.transform.localScale = escala;
+            if (giroZ != 0f || giroX != 0f) go.transform.localRotation = Quaternion.Euler(giroX, 0f, giroZ);
             var r = go.GetComponent<MeshRenderer>();
             // Un material compartido por color (sin MaterialPropertyBlock) para que el SRP Batcher agrupe los NPCs.
             r.sharedMaterial = MaterialColor(color);
@@ -305,25 +395,7 @@ namespace FICCT.NPC
             var ind = new GameObject("Indicador");
             ind.transform.SetParent(raiz, false);
             ind.transform.localPosition = new Vector3(0f, 2.25f, 0f);
-            // TextMeshPro 3D con el material de los letreros (ZTest LEqual): ya no se ve a través de las paredes.
-            var txt = new GameObject("Texto", typeof(RectTransform));
-            txt.transform.SetParent(ind.transform, false);
-            ((RectTransform)txt.transform).sizeDelta = new Vector2(1.5f, 0.42f);
-            var tm = txt.AddComponent<TextMeshPro>();
-            var fuente = fuenteIndicador != null ? fuenteIndicador : TMP_Settings.defaultFontAsset;
-            if (fuente != null) tm.font = fuente;
-            var mat = MaterialIndicador(fuente);
-            if (mat != null) tm.fontSharedMaterial = mat;
-            tm.text = "?";
-            tm.alignment = TextAlignmentOptions.Center;
-            tm.fontStyle = FontStyles.Bold;
-            tm.textWrappingMode = TextWrappingModes.NoWrap;
-            tm.enableAutoSizing = true;
-            tm.fontSizeMin = 0.5f;
-            tm.fontSizeMax = 8f;
-            var mr = txt.GetComponent<MeshRenderer>();
-            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            mr.receiveShadows = false;
+            CrearTexto(ind.transform, "?", new Vector2(1.5f, 0.42f));
             if (conBaliza)
             {
                 var l = new GameObject("Baliza").AddComponent<Light>();
@@ -335,6 +407,41 @@ namespace FICCT.NPC
                 l.enabled = false;
             }
             ind.SetActive(false);
+        }
+
+        /// <summary>TextMeshPro 3D con el material de los letreros (ZTest LEqual): no se ve a través de las paredes.</summary>
+        TextMeshPro CrearTexto(Transform padre, string texto, Vector2 tam)
+        {
+            var txt = new GameObject("Texto", typeof(RectTransform));
+            txt.transform.SetParent(padre, false);
+            ((RectTransform)txt.transform).sizeDelta = tam;
+            var tm = txt.AddComponent<TextMeshPro>();
+            var fuente = fuenteIndicador != null ? fuenteIndicador : TMP_Settings.defaultFontAsset;
+            if (fuente != null) tm.font = fuente;
+            var mat = MaterialIndicador(fuente);
+            if (mat != null) tm.fontSharedMaterial = mat;
+            tm.text = texto;
+            tm.alignment = TextAlignmentOptions.Center;
+            tm.fontStyle = FontStyles.Bold;
+            tm.textWrappingMode = TextWrappingModes.NoWrap;
+            tm.enableAutoSizing = true;
+            tm.fontSizeMin = 0.5f;
+            tm.fontSizeMax = 8f;
+            var mr = txt.GetComponent<MeshRenderer>();
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            return tm;
+        }
+
+        /// <summary>Etiqueta fija con el cargo ("Decano"); PersonaNPC la orienta a la cámara y la oculta a más de 12 m.</summary>
+        void CrearEtiqueta(Transform raiz, string cargo, bool destacada)
+        {
+            var e = new GameObject("Etiqueta");
+            e.transform.SetParent(raiz, false);
+            e.transform.localPosition = new Vector3(0f, 2.08f, 0f);
+            var tm = CrearTexto(e.transform, cargo, destacada ? new Vector2(1.3f, 0.24f) : new Vector2(1.1f, 0.17f));
+            tm.color = destacada ? new Color(1f, 0.82f, 0.25f) : new Color(0.75f, 0.88f, 1f);
+            e.SetActive(false);
         }
 
         Material _matIndicadorRuntime;

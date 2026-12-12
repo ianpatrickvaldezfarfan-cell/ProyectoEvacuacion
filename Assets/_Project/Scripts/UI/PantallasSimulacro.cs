@@ -29,6 +29,8 @@ namespace FICCT.UI
         [Min(0)] public float esperaTrasMuerte = 2.5f;
         [Tooltip("Segundos (reales) entre el fin de la evacuación y la pantalla de resultados.")]
         [Min(0)] public float esperaTrasFin = 1f;
+        [Tooltip("Si se acaban de ganar puntos, segundos (reales) que se deja ver el aviso (\"+100 Decano rescatado\") antes de los resultados.")]
+        [Min(0)] public float esperaTrasPuntos = 3f;
 
         public Pantalla Actual { get; private set; } = Pantalla.Ninguna;
         public bool Pausado { get; private set; }
@@ -58,7 +60,8 @@ namespace FICCT.UI
         JugadorFPS _jugador;
         HUDJugador _hud;
         GameObject _inicio, _resultados;
-        RectTransform _filas;
+        RectTransform _filas, _filasPuntos;
+        TextMeshProUGUI _textoPuntos;
         bool _controlPrevio = true;
         Coroutine _esperando;
 
@@ -93,7 +96,9 @@ namespace FICCT.UI
         void AlFinalizar(bool exito, float tiempo)
         {
             if (_esperando != null) StopCoroutine(_esperando);
-            _esperando = StartCoroutine(MostrarResultadosTras(_gm != null && _gm.JugadorMurio ? esperaTrasMuerte : esperaTrasFin));
+            float espera = _gm != null && _gm.JugadorMurio ? esperaTrasMuerte : esperaTrasFin;
+            if (_gm != null) espera = Mathf.Max(espera, esperaTrasPuntos - (Time.unscaledTime - _gm.MomentoUltimosPuntos));
+            _esperando = StartCoroutine(MostrarResultadosTras(espera));
         }
 
         IEnumerator MostrarResultadosTras(float segundos)
@@ -162,6 +167,7 @@ namespace FICCT.UI
         void LlenarResultados()
         {
             for (int i = _filas.childCount - 1; i >= 0; i--) Destroy(_filas.GetChild(i).gameObject);
+            for (int i = _filasPuntos.childCount - 1; i >= 0; i--) Destroy(_filasPuntos.GetChild(i).gameObject);
             if (_gm == null) { TextoVeredicto.text = "SIN DATOS"; return; }
 
             var r = _gm.Estado == EstadoSimulacro.Finalizado ? _gm.Resultado : default;
@@ -206,10 +212,24 @@ namespace FICCT.UI
             Fila("Puertas cerradas contra el humo", r.puertasCerradasHumo.ToString(), r.puertasCerradasHumo > 0);
             Fila("Fuegos apagados", $"{r.fuegosApagados} de {r.fuegosIniciados}", r.fuegosApagados > 0);
 
+            // Puntos: total grande y su desglose (Decano + personal de oficinas N × valor = total)
+            int ptsDecano = r.decanoRescatado ? r.puntosPorDecano : 0, ptsPersonal = r.personalRescatado * r.puntosPorPersonal;
+            _textoPuntos.text = r.puntos.ToString();
+            _textoPuntos.color = r.puntos > 0 ? Ambar : Gris;
+            _destino = _filasPuntos;
+            Seccion("Desglose");
+            Fila(r.decanoRescatado ? "Decano rescatado" : "Decano sin rescatar", ptsDecano.ToString(), r.decanoRescatado);
+            Fila($"Personal de oficinas ({r.personalRescatado} × {r.puntosPorPersonal})", ptsPersonal.ToString(),
+                r.personalRescatado > 0);
+            Separador(_filasPuntos);
+            Fila("Total", $"{r.puntos} puntos", r.puntos > 0);
+            _destino = _filas;
+
             TextoResumen = $"{TextoVeredicto.text} | {TextoMotivo.text} | tiempo {FormatoTiempo(r.tiempoEvacuacion)} | " +
                            $"evacuados {evacuadas}/{total} (no llegaron {faltan}) | salvadas {r.salvadas}/{r.atrapadas} | " +
                            $"desorientado {r.desorientadosGuiados}/{r.desorientados} | alarma {(r.alarmaManual ? "sí" : "no")} | " +
-                           $"puertas {r.puertasCerradasHumo} | fuegos {r.fuegosApagados}/{r.fuegosIniciados} | salidas: {porSalida}";
+                           $"puertas {r.puertasCerradasHumo} | fuegos {r.fuegosApagados}/{r.fuegosIniciados} | salidas: {porSalida} | " +
+                           $"puntos {r.puntos} = Decano {ptsDecano} + personal {r.personalRescatado} x {r.puntosPorPersonal}";
         }
 
         static string Personas(int n) => n == 1 ? "1 persona" : $"{n} personas";
@@ -220,16 +240,18 @@ namespace FICCT.UI
             return $"{t / 60:00}:{t % 60:00}";
         }
 
+        RectTransform _destino; // columna donde Seccion/Fila agregan sus filas
+
         void Seccion(string titulo)
         {
-            var t = Texto(_filas, "Seccion_" + titulo, titulo.ToUpperInvariant(), 22, Ambar, TextAlignmentOptions.BottomLeft, FontStyles.Bold);
+            var t = Texto(_destino, "Seccion_" + titulo, titulo.ToUpperInvariant(), 22, Ambar, TextAlignmentOptions.BottomLeft, FontStyles.Bold);
             t.characterSpacing = 4f;
             Alto(t.gameObject, 34f);
         }
 
         void Fila(string etiqueta, string valor, bool? bien)
         {
-            var fila = Nodo("Fila_" + etiqueta, _filas);
+            var fila = Nodo("Fila_" + etiqueta, _destino);
             var h = fila.gameObject.AddComponent<HorizontalLayoutGroup>();
             h.childControlWidth = h.childControlHeight = true;
             h.childForceExpandWidth = false;
@@ -238,7 +260,7 @@ namespace FICCT.UI
             var e = Texto(fila, "Etiqueta", etiqueta, 24, Color.white, TextAlignmentOptions.Left, FontStyles.Normal);
             e.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
             var v = Texto(fila, "Valor", valor, 24, bien == null ? Gris : bien.Value ? Verde : Rojo, TextAlignmentOptions.Right, FontStyles.Bold);
-            v.gameObject.AddComponent<LayoutElement>().preferredWidth = 260f;
+            if (_destino != _filasPuntos) v.gameObject.AddComponent<LayoutElement>().preferredWidth = 260f; // en Puntos, el ancho del texto
         }
 
         // ------------------------------------------------------------------ construcción de la UI
@@ -284,10 +306,11 @@ namespace FICCT.UI
 
             var objetivo = Texto(tarjeta, "Objetivo",
                 "Es una clase nocturna. Cuando suene la alarma, evacúa el edificio hasta el <b>punto de encuentro</b>.\n" +
-                "<color=#FFB840>ÉXITO</color> = sigues vivo + llegas al punto de encuentro + salvas al menos a 2 de las 3 personas atrapadas.",
+                "<color=#FFB840>ÉXITO</color> = sigues vivo + llegas al punto de encuentro + salvas al menos a 2 de las 4 personas atrapadas.\n" +
+                "<color=#FFB840>PUNTOS</color>: rescatar al <b>Decano</b> (oficina del P3) = 100 · cada persona de las oficinas del Decanato = 10.",
                 24, Color.white, TextAlignmentOptions.Center, FontStyles.Normal);
             objetivo.textWrappingMode = TextWrappingModes.Normal;
-            Alto(objetivo.gameObject, 112f);
+            Alto(objetivo.gameObject, 134f);
 
             var tit = Texto(tarjeta, "Controles_Titulo", "CONTROLES", 22, Ambar, TextAlignmentOptions.Center, FontStyles.Bold);
             tit.characterSpacing = 4f;
@@ -331,7 +354,7 @@ namespace FICCT.UI
 
         GameObject ConstruirResultados(Transform canvas)
         {
-            var tarjeta = Tarjeta_(canvas, "Pantalla_Resultados", 980f, out var raiz);
+            var tarjeta = Tarjeta_(canvas, "Pantalla_Resultados", 1440f, out var raiz);
 
             var t = Texto(tarjeta, "Titulo", "RESULTADO DEL SIMULACRO", 24, Gris, TextAlignmentOptions.Center, FontStyles.Bold);
             t.characterSpacing = 6f;
@@ -343,12 +366,41 @@ namespace FICCT.UI
             Alto(TextoMotivo.gameObject, 70f);
             Separador(tarjeta);
 
-            _filas = Nodo("Filas", tarjeta);
+            // Dos columnas: a la izquierda el detalle; a la derecha los puntos.
+            var columnas = Nodo("Columnas", tarjeta);
+            var hc = columnas.gameObject.AddComponent<HorizontalLayoutGroup>();
+            hc.childControlWidth = hc.childControlHeight = true;
+            hc.childForceExpandWidth = false; hc.childForceExpandHeight = false;
+            hc.childAlignment = TextAnchor.UpperCenter;
+            hc.spacing = 36f;
+
+            _filas = Nodo("Filas", columnas);
+            var leFilas = _filas.gameObject.AddComponent<LayoutElement>();
+            leFilas.preferredWidth = 832f;
+            leFilas.flexibleWidth = 1f;
             var v = _filas.gameObject.AddComponent<VerticalLayoutGroup>();
             v.childControlWidth = v.childControlHeight = true;
             v.childForceExpandWidth = true; v.childForceExpandHeight = false;
             v.spacing = 0f;
             v.padding = new RectOffset(30, 30, 0, 0);
+            _destino = _filas;
+
+            var panel = Nodo("Panel_Puntos", columnas);
+            panel.gameObject.AddComponent<Image>().color = new Color(1f, 0.72f, 0.25f, 0.08f);
+            panel.gameObject.AddComponent<LayoutElement>().preferredWidth = 460f;
+            var vp = panel.gameObject.AddComponent<VerticalLayoutGroup>();
+            vp.childControlWidth = vp.childControlHeight = true;
+            vp.childForceExpandWidth = true; vp.childForceExpandHeight = false;
+            vp.padding = new RectOffset(24, 24, 18, 22);
+            var tp = Texto(panel, "Titulo_Puntos", "PUNTOS", 26, Ambar, TextAlignmentOptions.Center, FontStyles.Bold);
+            tp.characterSpacing = 6f;
+            Alto(tp.gameObject, 36f);
+            _textoPuntos = Texto(panel, "Total_Puntos", "0", 110, Ambar, TextAlignmentOptions.Center, FontStyles.Bold);
+            Alto(_textoPuntos.gameObject, 122f);
+            _filasPuntos = Nodo("Filas_Puntos", panel);
+            var vf = _filasPuntos.gameObject.AddComponent<VerticalLayoutGroup>();
+            vf.childControlWidth = vf.childControlHeight = true;
+            vf.childForceExpandWidth = true; vf.childForceExpandHeight = false;
 
             Espacio(tarjeta, 22f);
             var botones = Nodo("Botones", tarjeta);

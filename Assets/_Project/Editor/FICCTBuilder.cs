@@ -29,7 +29,7 @@
 //   patio de la plaza trasera, junto a la cancha (PatioTrasero).
 //   Archivos: FICCTBuilder.cs (medidas, materiales, primitivas, dispositivos, luces, muros, núcleo), .Elementos.cs
 //   (puertas, carteles, gabinetes...), .PlantaBaja.cs, .Pisos.cs (pisos 1-4, techo, fachada), .Exterior.cs,
-//   .Mobiliario.cs, .Mapas.cs, .Apoyos.cs (objetos montados) y .Estaticos.cs (batching / oclusión).
+//   .Decanato.cs (oficinas del Decano y Vicedecano, P3), .Mobiliario.cs, .Mapas.cs, .Apoyos.cs (objetos montados) y .Estaticos.cs (batching / oclusión).
 //   Las puertas son pivotes "Puerta_*" (bisagra) abiertos 90°, con un hijo vacío "Cerrada" cuya rotación es la de
 //   la puerta cerrada (PuertaInteractiva la usa en tiempo de ejecución).
 //   Señales "Senal_Salida_*": carcasa + "Panel" (quad) con el material del Shader Graph SenalSalida (textura generada
@@ -864,7 +864,8 @@ namespace FICCT.EditorTools
                 }
 
                 // Luces de emergencia: pasillos, halls y vestíbulos (cada ~12 m)
-                bool circulacion = s.Nombre.Contains("Pasillo") || s.Nombre.Contains("Hall") || s.Nombre.Contains("Galeria");
+                bool circulacion = s.Nombre.Contains("Pasillo") || s.Nombre.Contains("Hall") || s.Nombre.Contains("Galeria")
+                                   || s.Nombre.EndsWith("_Decanato"); // la recepción es el paso de las oficinas del Decanato
                 if (circulacion)
                 {
                     int ne = Mathf.Max(1, Mathf.CeilToInt(largo / SeparacionLucesEmergencia));

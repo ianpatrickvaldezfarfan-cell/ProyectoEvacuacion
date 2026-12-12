@@ -159,6 +159,15 @@ namespace FICCT.EditorTools
                 }
             }
 
+            // Oficinas del Decanato (P3): el Decano y su personal sustituyen a la persona normal que había en la recepción.
+            if (gn != null && salas.Contains("P3_Oficina_Decano") && !gn.grupos.Any(g => g.rol == RolNPC.Decano))
+            {
+                gn.grupos.RemoveAll(g => g.sala == "P3_Decanato" && g.rol == RolNPC.Normal);
+                gn.grupos.AddRange(GestorNPCs.GruposDecanato());
+                EditorUtility.SetDirty(gn);
+                UltimaMigracion.Add("GestorNPCs.grupos: se agregan el Decano y el personal de las oficinas del P3");
+            }
+
             var gf = t.Find("Fuego")?.GetComponent<GestorFuego>();
             if (gf != null)
             {

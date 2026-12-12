@@ -7,7 +7,7 @@ using UnityEngine.AI;
 
 namespace FICCT.NPC
 {
-    public enum RolNPC { Normal, Desorientado, Atrapado }
+    public enum RolNPC { Normal, Desorientado, Atrapado, Decano, PersonalOficina } // se guarda por número en la escena: agregar al final
 
     public enum EstadoNPC
     {
@@ -17,6 +17,7 @@ namespace FICCT.NPC
         Evacuando,       // hacia una salida y luego al punto de encuentro
         Desorientado,    // quieto o dando vueltas; no evacúa solo
         Atrapado,        // en el suelo pidiendo ayuda
+        EnShock,         // personal de oficina paralizado: no evacúa hasta que el jugador le habla
         Siguiendo,       // sigue al jugador hasta salir del edificio
         EnPuntoEncuentro
     }
@@ -27,6 +28,8 @@ namespace FICCT.NPC
     ///  · Normal: tarda 'retrasoReaccion' y evacúa por una salida (la más corta casi siempre) y luego al punto de encuentro.
     ///  · Desorientado: no evacúa hasta que el jugador le habla (E); entonces lo sigue hasta salir del edificio.
     ///  · Atrapado: cae al suelo pidiendo ayuda; con E se levanta y sigue al jugador. Al llegar cuenta como "salvada".
+    ///  · Decano: igual que un atrapado, en su oficina del P3; da puntos al llegar (GameManager.puntosDecano).
+    ///  · PersonalOficina: se queda en shock en su oficina; con E sigue al jugador y da puntos al llegar.
     /// Todo se busca por nombre en el edificio (EdificioFICCT), nada con referencias del Inspector.
     /// </summary>
     [RequireComponent(typeof(NavMeshAgent))]
@@ -35,6 +38,7 @@ namespace FICCT.NPC
         [Header("Configuración (la fija GestorNPCs)")]
         public RolNPC rol = RolNPC.Normal;
         public string salaInicial;
+        [Tooltip("Cargo que se muestra en su etiqueta y en la interacción (\"Decano\", \"Secretaria\"...); vacío = sin etiqueta")] public string cargo;
         public float velocidadRutina = 1.3f;
         public float velocidadEvacuacion = 2.2f;
         public float velocidadSiguiendo = 3.6f;
@@ -62,6 +66,15 @@ namespace FICCT.NPC
         public string SalaActual { get; private set; }
         public int DestinosVisitados { get; private set; }
         public NavMeshAgent Agente => _agente;
+        /// <summary>Cae herida al empezar la emergencia (atrapados y Decano).</summary>
+        public bool EsAtrapable => rol == RolNPC.Atrapado || rol == RolNPC.Decano;
+        /// <summary>La etiqueta con el cargo está lo bastante cerca para verse.</summary>
+        public bool EtiquetaVisible { get; private set; }
+        CategoriaPersona Categoria =>
+            rol == RolNPC.Decano ? CategoriaPersona.Decano :
+            rol == RolNPC.PersonalOficina ? CategoriaPersona.PersonalOficina :
+            rol == RolNPC.Atrapado ? CategoriaPersona.Atrapada :
+            rol == RolNPC.Desorientado ? CategoriaPersona.Desorientada : CategoriaPersona.Normal;
 
         static readonly List<PersonaNPC> _todas = new List<PersonaNPC>();
         public static IReadOnlyList<PersonaNPC> Todas => _todas;
@@ -74,7 +87,7 @@ namespace FICCT.NPC
         NavMeshAgent _agente;
         NavMeshObstacle _obstaculo;
         CapsuleCollider _colisor;
-        Transform _modelo, _indicador;
+        Transform _modelo, _indicador, _etiqueta;
         TMP_Text _textoIndicador;
         Renderer _rendIndicador;
         Light _baliza;
@@ -110,6 +123,7 @@ namespace FICCT.NPC
                 _rendIndicador = _textoIndicador != null ? _textoIndicador.GetComponent<Renderer>() : null;
                 _baliza = _indicador.GetComponentInChildren<Light>(true);
             }
+            _etiqueta = transform.Find("Etiqueta");
             _fase = Random.value * 10f;
             _timerVigia = Random.value * 0.5f; // desfasa las revisiones de ruta entre personas
         }
@@ -130,14 +144,14 @@ namespace FICCT.NPC
 
             if (_gm != null)
             {
-                _gm.RegistrarPersona(rol == RolNPC.Atrapado, rol == RolNPC.Desorientado);
+                _gm.RegistrarPersona(Categoria, _piso);
                 _gm.OnEmergenciaIniciada += AlIniciarEmergencia;
                 _gm.OnSalidaBloqueada += AlBloqueo;
                 _suscrito = true;
             }
 
             MostrarIndicador(false);
-            if (rol == RolNPC.Atrapado)
+            if (EsAtrapable)
             {
                 // Antes de la emergencia está en su sitio (no camina).
                 Estado = EstadoNPC.Esperando;
@@ -213,12 +227,21 @@ namespace FICCT.NPC
             }
             AnimarModelo();
             AnimarIndicador();
+            AnimarEtiqueta();
         }
 
         // ------------------------------------------------------------------ Rutina
 
         void SiguienteDestinoRutina()
         {
+            if (rol == RolNPC.PersonalOficina)
+            {
+                // Trabaja en su oficina: no se va a otras salas (así se sabe dónde buscarlo en la emergencia).
+                var propio = EdificioFICCT.DestinoAleatorio(salaInicial);
+                if (propio == null || !IrA(PuntoCercano(propio.position, 0.3f), velocidadRutina)) { _timer = 1f; return; }
+                Estado = EstadoNPC.Rutina;
+                return;
+            }
             string piso = _piso;
             if (Random.value < probCambiarPiso)
             {
@@ -251,7 +274,13 @@ namespace FICCT.NPC
             switch (rol)
             {
                 case RolNPC.Atrapado:
+                case RolNPC.Decano:
                     Caer();
+                    break;
+                case RolNPC.PersonalOficina:
+                    Estado = EstadoNPC.EnShock;
+                    Detener();
+                    MostrarIndicador(true, "¡En shock!", new Color(1f, 0.6f, 0.1f));
                     break;
                 case RolNPC.Desorientado:
                     Estado = EstadoNPC.Desorientado;
@@ -340,7 +369,7 @@ namespace FICCT.NPC
             Estado = EstadoNPC.EnPuntoEncuentro;
             // Termina de caminar hasta su Destino y se queda ahí.
             if (SalidaUsada == null) SalidaUsada = SalidaElegida; // llegó sin que se detectara el paso por la puerta
-            _gm?.NotificarLlegada(this, rol == RolNPC.Atrapado, GuiadoPorJugador, SalidaUsada);
+            _gm?.NotificarLlegada(this, Categoria, GuiadoPorJugador, SalidaUsada);
             _gm?.RegistrarEscolta(this, false);
             MostrarIndicador(false);
         }
@@ -569,10 +598,11 @@ namespace FICCT.NPC
         // ------------------------------------------------------------------ IInteractable
 
         public string TextoInteraccion =>
-            Estado == EstadoNPC.Atrapado ? "Ayudar a levantarse" :
+            Estado == EstadoNPC.Atrapado ? (rol == RolNPC.Decano ? "Ayudar al Decano a levantarse" : "Ayudar a levantarse") :
+            Estado == EstadoNPC.EnShock ? $"Hablar ({cargo}): «¡Calma, sígueme a la salida!»" :
             Estado == EstadoNPC.Desorientado ? "Hablar: «¡Sígueme a la salida!»" : "";
 
-        public bool PuedeInteractuar => Estado == EstadoNPC.Atrapado || Estado == EstadoNPC.Desorientado;
+        public bool PuedeInteractuar => Estado == EstadoNPC.Atrapado || Estado == EstadoNPC.Desorientado || Estado == EstadoNPC.EnShock;
 
         public void Interactuar(GameObject quien)
         {
@@ -587,7 +617,7 @@ namespace FICCT.NPC
             _timerRuta = 0f;
             _gm?.RegistrarEscolta(this, true);
             _gm?.RegistrarEnCamino(this, true);
-            if (rol == RolNPC.Atrapado) MostrarIndicador(true, "Te sigue", new Color(0.3f, 1f, 0.4f));
+            if (rol != RolNPC.Desorientado) MostrarIndicador(true, "Te sigue", new Color(0.3f, 1f, 0.4f));
             else MostrarIndicador(false);
             if (_baliza != null) _baliza.enabled = false;
         }
@@ -704,6 +734,13 @@ namespace FICCT.NPC
         void AnimarModelo()
         {
             if (_modelo == null || Estado == EstadoNPC.Atrapado) return;
+            if (Estado == EstadoNPC.EnShock)
+            {
+                // Encogido y temblando en el sitio
+                _modelo.localPosition = new Vector3(Mathf.Sin(Time.time * 38f + _fase) * 0.008f, 0f, 0f);
+                _modelo.localRotation = Quaternion.Euler(9f + Mathf.Sin(Time.time * 2f + _fase) * 2f, 0f, 0f);
+                return;
+            }
             float v = _agente.enabled ? _agente.velocity.magnitude : 0f;
             float f = Mathf.Clamp01(v / 1.5f);
             float t = Time.time * (4f + v * 2.5f) + _fase;
@@ -724,6 +761,20 @@ namespace FICCT.NPC
             }
         }
 
+        /// <summary>Etiqueta con el cargo ("Decano"): siempre puesta, se ve a menos de 'distanciaIndicador' (12 m).</summary>
+        void AnimarEtiqueta()
+        {
+            if (_etiqueta == null) return;
+            if (_cam == null) _cam = Camera.main;
+            bool cerca = _cam != null && (_cam.transform.position - transform.position).sqrMagnitude < distanciaIndicador * distanciaIndicador;
+            EtiquetaVisible = cerca;
+            if (_etiqueta.gameObject.activeSelf != cerca) _etiqueta.gameObject.SetActive(cerca);
+            if (!cerca) return;
+            bool caido = Estado == EstadoNPC.Atrapado;
+            _etiqueta.position = transform.position + (caido ? transform.forward * 0.85f + Vector3.up * 0.8f : Vector3.up * 2.08f);
+            _etiqueta.rotation = Quaternion.LookRotation(_etiqueta.position - _cam.transform.position);
+        }
+
         void AnimarIndicador()
         {
             if (_indicador == null || !_indicador.gameObject.activeSelf) return;
@@ -734,7 +785,7 @@ namespace FICCT.NPC
             if (_rendIndicador != null) _rendIndicador.enabled = cerca;
             if (_baliza != null) _baliza.enabled = cerca && Estado == EstadoNPC.Atrapado;
             if (!cerca) return;
-            float alto = Estado == EstadoNPC.Atrapado ? 1.2f : 2.25f;
+            float alto = (Estado == EstadoNPC.Atrapado ? 1.2f : 2.25f) + (_etiqueta != null ? 0.12f : 0f); // encima de la etiqueta del cargo
             var baseInd = Estado == EstadoNPC.Atrapado ? transform.position + transform.forward * 0.85f : transform.position;
             _indicador.position = baseInd + Vector3.up * (alto + Mathf.Sin(Time.time * 3f + _fase) * 0.06f);
             if (_cam != null) _indicador.rotation = Quaternion.LookRotation(_indicador.position - _cam.transform.position);
