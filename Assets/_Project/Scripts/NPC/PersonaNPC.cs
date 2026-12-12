@@ -104,9 +104,22 @@ namespace FICCT.NPC
         // Vigilancia de la ruta: destino actual y detección de "sin ruta" / atasco.
         Vector3 _objetivo;
         bool _conObjetivo;
-        float _timerVigia, _tQuieto, _tPendiente, _redirigirEn = -1f;
-        Vector3 _posVigia;
-        NavMeshPath _rutaSincrona;
+        float _timerVigia, _tQuieto, _redirigirEn = -1f;
+        // Ruta por tramos (evacuando y siguiendo al jugador): ver CalcularRuta.
+        const float LargoTramo = 6f, CambioTramo = 2.5f, PeriodoRuta = 2f;
+        readonly List<Vector3> _tramos = new List<Vector3>();
+        NavMeshPath _ruta;
+        int _tramo;
+        bool _rutaCompleta;
+        float _tRuta, _parada;
+        Vector3 _posVigia;                       // desde dónde se mide el avance para detectar un atasco
+        float _tPaso;                            // > 0: no esquiva a nadie, para pasar junto a quien le tapa el camino
+        // Salvaguarda: en evacuación sin avanzar de verdad durante 'SegundosSalvaguarda' → salida alcanzable más cercana.
+        public const float SegundosSalvaguarda = 20f;
+        const float AvanceMinimo = 1.5f;
+        Vector3 _posAvance;
+        float _tSinAvance;
+        public int VecesSalvaguarda { get; private set; }
 
         // ------------------------------------------------------------------ Ciclo de vida
 
@@ -207,7 +220,7 @@ namespace FICCT.NPC
 
                 case EstadoNPC.Evacuando:
                     ActualizarEvacuacion(dt);
-                    if (Estado == EstadoNPC.Evacuando) VigilarRuta(dt);
+                    if (Estado == EstadoNPC.Evacuando) { VigilarRuta(dt); VigilarAvance(dt); }
                     break;
 
                 case EstadoNPC.Desorientado:
@@ -220,6 +233,11 @@ namespace FICCT.NPC
                     break;
             }
 
+            if (_tPaso > 0f)
+            {
+                _tPaso -= dt;
+                if (_tPaso <= 0f) _agente.obstacleAvoidanceType = ObstacleAvoidanceType.MedQualityObstacleAvoidance;
+            }
             if (_agente.enabled && _agente.velocity.sqrMagnitude > 0.05f)
             {
                 _timerPuertas -= dt;
@@ -305,6 +323,8 @@ namespace FICCT.NPC
             Estado = EstadoNPC.Evacuando;
             _agente.speed = velocidadEvacuacion;
             _gm?.RegistrarEnCamino(this, true);
+            _posVigia = _posAvance = transform.position;
+            _tSinAvance = 0f;
             Salio = Fuera();
             if (Salio) IrAlPuntoEncuentro();
             else
@@ -325,22 +345,20 @@ namespace FICCT.NPC
             }
             if (!Salio)
             {
-                if (Fuera() || (_agente.hasPath && !_agente.pathPending && _agente.pathStatus == NavMeshPathStatus.PathComplete
-                                 && _agente.remainingDistance < 1.0f))
+                if (Fuera() || (_rutaCompleta && (transform.position - _objetivo).sqrMagnitude < 1f))
                 {
                     MarcarSalida();
                     IrAlPuntoEncuentro();
                     return;
                 }
-                // Si la ruta quedó incompleta, comprueba si el fuego de verdad le cortó el paso (tras un recorte del
-                // NavMesh el estado del agente puede ir atrasado): solo entonces cambia de salida.
+                // Si no hay ruta completa, comprueba si el fuego le cortó el paso a su salida: solo entonces cambia.
                 _timerRuta -= dt;
                 if (_timerRuta <= 0f)
                 {
                     _timerRuta = 1f;
-                    if (!_agente.pathPending && _agente.pathStatus != NavMeshPathStatus.PathComplete)
+                    if (!_rutaCompleta)
                     {
-                        if (SalidaAlcanzable(SalidaElegida)) RutaSincrona();
+                        if (SalidaAlcanzable(SalidaElegida)) CalcularRuta();
                         else
                         {
                             // Solo cambia a una salida a la que SÍ se llega; si el fuego las corta todas, sigue con la
@@ -358,7 +376,7 @@ namespace FICCT.NPC
             else
             {
                 if (_gm != null && _gm.EnZonaSegura(transform.position)) { Llegar(); return; }
-                if (Llegado(0.5f)) IrAlPuntoEncuentro(); // por si el destino quedó fuera de la zona
+                if ((transform.position - _objetivo).sqrMagnitude < 0.8f * 0.8f) IrAlPuntoEncuentro(); // por si el destino quedó fuera de la zona
             }
         }
 
@@ -425,70 +443,131 @@ namespace FICCT.NPC
             _redirigirEn = 0.3f;
         }
 
-        /// <summary>
-        /// Si el agente se quedó sin ruta (p. ej. al cambiar el NavMesh por un carve) o lleva un rato atascado,
-        /// vuelve a pedir la ruta a su destino actual.
-        /// </summary>
+        /// <summary>Avanza por los tramos de la ruta, la recalcula cada poco (el fuego cambia el NavMesh) y resuelve los atascos.</summary>
         void VigilarRuta(float dt)
         {
+            if (!_conObjetivo || !_agente.enabled || _redirigirEn >= 0f) return;
+            AvanzarTramo();
+            _tRuta -= dt;
+            if (_tRuta <= 0f) CalcularRuta();
+
             _timerVigia -= dt;
             if (_timerVigia > 0f) return;
             _timerVigia = 0.5f;
-            if (!_conObjetivo || !_agente.enabled || !_agente.isOnNavMesh || _redirigirEn >= 0f) { _tPendiente = 0f; return; }
-            if (_agente.pathPending)
-            {
-                // La búsqueda asíncrona de una ruta larga (de un piso alto al exterior) se reinicia cada vez que un fuego
-                // recorta el NavMesh por donde pasa: si tarda demasiado, la ruta se calcula de una vez y se asigna.
-                _tPendiente += 0.5f;
-                if (_tPendiente >= 2f) { _tPendiente = 0f; RutaSincrona(); }
-                return;
-            }
-            _tPendiente = 0f;
+            // Quieto = no se aleja del mismo punto. Se mide contra un punto fijo y no paso a paso: quien empuja contra otro
+            // en un rincón se mueve de un lado a otro sin avanzar.
+            float lejos = Mathf.Max(_parada + 0.6f, 1f);
+            bool quieto = (transform.position - _objetivo).sqrMagnitude > lejos * lejos && (transform.position - _posVigia).sqrMagnitude < 0.6f * 0.6f;
+            if (!quieto) { _tQuieto = 0f; _posVigia = transform.position; return; }
+            _tQuieto += 0.5f;
+            if (_tQuieto < 3f) return;
+            // Atasco: aglomeración en una esquina o alguien quieto en un paso angosto (entre sillas y pared no caben dos), donde
+            // otra ruta no sirve. Recalcula y por un momento no esquiva a nadie, para pasar a su lado.
+            _tQuieto = 0f;
+            Pasar();
+            CalcularRuta();
+        }
 
-            float lejos = Mathf.Max(_agente.stoppingDistance + 0.6f, 1f);
-            bool sinRuta = !_agente.hasPath && (transform.position - _objetivo).sqrMagnitude > lejos * lejos;
-            // Quieto = no avanza de verdad (el agente puede marcar velocidad mientras empuja contra otro en un rincón)
-            float avance = (transform.position - _posVigia).magnitude;
-            _posVigia = transform.position;
-            bool quieto = _agente.hasPath && avance < 0.1f && _agente.remainingDistance > lejos;
-            _tQuieto = quieto ? _tQuieto + 0.5f : 0f;
-
-            if (sinRuta)
-            {
-                // Sin ruta (p. ej. el recorte del NavMesh lo dejó desubicado y cada pedido devuelve una ruta vacía).
-                if (!RutaSincrona())
-                {
-                    _agente.isStopped = false;
-                    _agente.SetDestination(_objetivo);
-                }
-            }
-            else if (_tQuieto >= 4f)
-            {
-                // Atasco (aglomeración en una esquina de la escalera): recalcula y cambia de prioridad para ceder/pasar.
-                _tQuieto = 0f;
-                _agente.avoidancePriority = Random.Range(20, 80);
-                if (!RutaSincrona())
-                {
-                    _agente.ResetPath();
-                    _agente.SetDestination(_objetivo);
-                }
-            }
+        void Pasar()
+        {
+            _tPaso = 2.5f;
+            _agente.obstacleAvoidanceType = ObstacleAvoidanceType.NoObstacleAvoidance;
         }
 
         /// <summary>
-        /// Calcula la ruta al objetivo en el momento (sin la cola asíncrona) desde el punto del NavMesh bajo la persona, la
-        /// vuelve a ubicar en su polígono (un recorte del NavMesh puede dejarla desubicada) y le asigna la ruta.
+        /// Salvaguarda: si en evacuación no avanza durante 'SegundosSalvaguarda' (por la causa que sea), vuelve al NavMesh si
+        /// quedó fuera y recalcula hacia la salida alcanzable más cercana (o al punto de encuentro si ya salió).
         /// </summary>
-        bool RutaSincrona()
+        void VigilarAvance(float dt)
         {
-            if (!NavMesh.SamplePosition(transform.position, out var h, 1f, _agente.areaMask)) return false;
-            _rutaSincrona ??= new NavMeshPath();
-            if (!NavMesh.CalculatePath(h.position, _objetivo, _agente.areaMask, _rutaSincrona) ||
-                _rutaSincrona.status == NavMeshPathStatus.PathInvalid || _rutaSincrona.corners.Length < 2) return false;
-            _agente.Warp(h.position);
+            if ((transform.position - _posAvance).sqrMagnitude > AvanceMinimo * AvanceMinimo)
+            {
+                _posAvance = transform.position;
+                _tSinAvance = 0f;
+                return;
+            }
+            _tSinAvance += dt;
+            if (_tSinAvance < SegundosSalvaguarda) return;
+            _tSinAvance = 0f;
+            VecesSalvaguarda++;
+
+            if (Salio) IrAlPuntoEncuentro();
+            else
+            {
+                var opciones = SalidasPorDistancia();
+                if (opciones.Count == 0 || float.IsInfinity(opciones[0].largo))
+                {
+                    Debug.Log($"[PersonaNPC] {name} no avanza y no tiene ninguna salida alcanzable; sigue probando.");
+                    return;
+                }
+                if (opciones[0].salida != SalidaElegida) Redirigir(opciones[0].salida);
+                IrASalida();
+            }
+            Pasar();
+            Debug.Log($"[PersonaNPC] {name} no avanzaba: nueva ruta hacia {(Salio ? "el punto de encuentro" : SalidaElegida)}.");
+        }
+
+        /// <summary>
+        /// Calcula la ruta completa a '_objetivo' y la divide en tramos de 6 m que se le dan al agente uno por uno.
+        /// Por qué no se le pide la ruta entera: cuando un fuego recorta el NavMesh, el agente rehace su ruta con una búsqueda
+        /// corta; con la salida varios pisos más abajo no la encuentra y camina hasta el punto más cercano en línea recta (la
+        /// esquina de un aula justo encima de la salida), diciendo que su ruta está completa. Un tramo corto siempre lo encuentra.
+        /// </summary>
+        bool CalcularRuta()
+        {
+            _tRuta = PeriodoRuta;
+            // Un fuego nuevo puede dejar a la persona fuera del NavMesh: vuelve al punto transitable más cercano.
+            if (!NavMesh.SamplePosition(transform.position, out var h, 1f, _agente.areaMask)
+                && !NavMesh.SamplePosition(transform.position, out h, 4f, _agente.areaMask)) { _rutaCompleta = false; return false; }
+            if (!_agente.isOnNavMesh || (h.position - transform.position).sqrMagnitude > 1f) _agente.Warp(h.position);
+
+            _ruta ??= new NavMeshPath();
+            if (!NavMesh.CalculatePath(h.position, _objetivo, _agente.areaMask, _ruta) || _ruta.status == NavMeshPathStatus.PathInvalid)
+            {
+                _rutaCompleta = false;
+                return false;
+            }
+            _rutaCompleta = _ruta.status == NavMeshPathStatus.PathComplete;
+            _tramos.Clear();
+            var esquinas = _ruta.corners;
+            float falta = LargoTramo;
+            for (int i = 1; i < esquinas.Length; i++)
+            {
+                Vector3 a = esquinas[i - 1], b = esquinas[i];
+                float largo = Vector3.Distance(a, b), hecho = 0f;
+                while (largo - hecho > falta)
+                {
+                    hecho += falta;
+                    falta = LargoTramo;
+                    var p = Vector3.Lerp(a, b, hecho / largo);
+                    if (NavMesh.SamplePosition(p, out var m, 1f, _agente.areaMask)) _tramos.Add(m.position);
+                }
+                falta -= largo - hecho;
+            }
+            _tramos.Add(esquinas.Length > 0 ? esquinas[esquinas.Length - 1] : _objetivo);
+            _tramo = 0;
+            return IrAlTramo();
+        }
+
+        bool IrAlTramo()
+        {
+            bool ultimo = _tramo == _tramos.Count - 1;
+            _agente.stoppingDistance = ultimo ? _parada : 0f;
             _agente.isStopped = false;
-            _tQuieto = 0f;
-            return _agente.SetPath(_rutaSincrona);
+            return _agente.SetDestination(_tramos[_tramo]);
+        }
+
+        /// <summary>Pasa al tramo siguiente un poco antes de llegar, para no frenar.</summary>
+        void AvanzarTramo()
+        {
+            int antes = _tramo;
+            while (_tramo < _tramos.Count - 1)
+            {
+                var d = _tramos[_tramo] - transform.position;
+                if (Mathf.Abs(d.y) > 1f || d.x * d.x + d.z * d.z > CambioTramo * CambioTramo) break;
+                _tramo++;
+            }
+            if (_tramo != antes) IrAlTramo();
         }
 
         // ------------------------------------------------------------------ Desorientado / atrapado / siguiendo
@@ -585,12 +664,12 @@ namespace FICCT.NPC
             if (_timerRuta <= 0f)
             {
                 _timerRuta = 0.25f;
-                _agente.isStopped = false;
                 if (NavMesh.SamplePosition(_jugador.position, out var hit, 2.5f, NavMesh.AllAreas))
                 {
                     _objetivo = hit.position;
                     _conObjetivo = true;
-                    _agente.SetDestination(hit.position);
+                    _parada = 1.6f;
+                    CalcularRuta();
                 }
             }
         }
@@ -628,11 +707,12 @@ namespace FICCT.NPC
         {
             if (!_agente.enabled || !_agente.isOnNavMesh) return false;
             _agente.speed = velocidad;
-            _agente.stoppingDistance = Estado == EstadoNPC.Siguiendo ? 1.6f : 0.3f;
-            _agente.isStopped = false;
+            _parada = Estado == EstadoNPC.Siguiendo ? 1.6f : 0.3f;
             _objetivo = destino;
             _conObjetivo = true;
-            _tQuieto = 0f;
+            if (Estado == EstadoNPC.Evacuando || Estado == EstadoNPC.Siguiendo) return CalcularRuta();
+            _agente.stoppingDistance = _parada;
+            _agente.isStopped = false;
             return _agente.SetDestination(destino);
         }
 

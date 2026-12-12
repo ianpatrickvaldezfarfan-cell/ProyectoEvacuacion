@@ -143,7 +143,7 @@ Todas las medidas son ESTIMADAS y deben quedar como variables editables al inici
     chica, biblioteca y placa "VICEDECANO".
   - Personas: el DECANO (Destino_01 de su oficina), el Vicedecano, la secretaria y el secretario.
   - En el simulacro: fuego en el hall del P3 a los 20 s y en el rincón de la fotocopiadora de la
-    oficina del Decano a los 35 s. La ruta oficinas → puerta de vidrio → escalera queda siempre libre.
+    oficina del Decano a los 25 s (su humo es peligroso de pie hacia los 80–90 s). La ruta oficinas → puerta de vidrio → escalera queda siempre libre.
 - P4: a la derecha, puerta de vidrio doble → AUDITORIO (cartel "SALÓN AUDITORIO").
   A la izquierda, puertas de vidrio con cartel "LABORATORIOS" → pasillo de laboratorios.
   En el hall del P4 hay algunas mesas con sillas plásticas blancas.

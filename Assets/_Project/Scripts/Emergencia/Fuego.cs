@@ -22,6 +22,8 @@ namespace FICCT.Emergencia
         public bool crece = true;
         [Tooltip("Los fuegos de propagación generan fuegos nuevos; los sueltos no")] public bool propaga = true;
         [Tooltip("Distancia por el NavMesh desde el origen del incendio (orden de propagación)")] public float distanciaOrigen;
+        /// <summary>Humo que echa respecto a un fuego normal (plástico, tóner: más de 1).</summary>
+        [System.NonSerialized] public float factorHumo = 1f;
         [Tooltip("Vida que se recupera por segundo cuando no se le echa el chorro")] public float recuperacion = 0.05f;
 
         public bool EsGrande { get; private set; }

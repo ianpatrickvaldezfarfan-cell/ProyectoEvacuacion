@@ -276,7 +276,7 @@ namespace FICCT.Emergencia
         {
             foreach (var f in Fuego.Activos)
                 AgregarHumo(f.transform.position + Vector3.up * 0.5f,
-                    (f.EsGrande ? humoFuegoGrande : humoFuegoPequeno * Mathf.Lerp(0.5f, 1f, f.Intensidad)) * dt);
+                    (f.EsGrande ? humoFuegoGrande : humoFuegoPequeno * Mathf.Lerp(0.5f, 1f, f.Intensidad)) * f.factorHumo * dt);
 
             foreach (var e in _enlaces)
             {

@@ -18,7 +18,7 @@ namespace FICCT.Core
     public class ModoPantalla : MonoBehaviour
     {
         /// <summary>Cambiar el sufijo obliga a volver a abrir en pantalla completa una vez (p. ej. en otra versión).</summary>
-        public const string ClavePrimeraEjecucion = "FICCT.PantallaCompletaInicial.v1";
+        public const string ClavePrimeraEjecucion = "FICCT.PantallaCompletaInicial.v1.1";
         /// <summary>Tamaño de la ventana al salir de pantalla completa (se achica si la pantalla es menor).</summary>
         public static readonly Vector2Int TamVentana = new Vector2Int(1280, 720);
 

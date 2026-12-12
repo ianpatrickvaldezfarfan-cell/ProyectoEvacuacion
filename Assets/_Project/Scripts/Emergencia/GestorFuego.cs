@@ -20,6 +20,8 @@ namespace FICCT.Emergencia
     ///  5. Zona del Decanato (P3): a su hora se encienden los 'fuegosProgramados' (hall del P3 y oficina del Decano), para
     ///     que el rescate tenga riesgo. Ningún fuego se enciende a menos de 'margenRutaOficinas' de la ruta de las
     ///     personas de esas oficinas a la escalera: siempre pueden salir.
+    ///  6. Antes de encender un fuego se comprueba (MapaPaso) que, ya crecido y junto con los demás, no deje sin salida
+    ///     ningún puesto del piso ni a nadie que siga ahí: dos fuegos en paredes opuestas cerraban el pasillo.
     /// También aplica el daño por cercanía al fuego sobre el jugador. Todo se busca por nombre de sala.
     /// </summary>
     public class GestorFuego : MonoBehaviour
@@ -66,9 +68,10 @@ namespace FICCT.Emergencia
             [Tooltip("Segundos tras iniciar la emergencia")] [Min(0)] public float segundos;
             [Tooltip("Segundos hasta que pasa a grande si nadie lo apaga")] [Min(1)] public float hastaGrande = 40f;
             [Tooltip("Aviso en pantalla al encenderse (vacío = ninguno)")] public string aviso = "";
+            [Tooltip("Humo respecto a un fuego normal (plástico y tóner: más de 1)")] [Min(0)] public float factorHumo = 1f;
             public FuegoProgramado() { }
-            public FuegoProgramado(string sala, float segundos, float hastaGrande, string aviso)
-            { this.sala = sala; this.segundos = segundos; this.hastaGrande = hastaGrande; this.aviso = aviso; }
+            public FuegoProgramado(string sala, float segundos, float hastaGrande, string aviso, float factorHumo = 1f)
+            { this.sala = sala; this.segundos = segundos; this.hastaGrande = hastaGrande; this.aviso = aviso; this.factorHumo = factorHumo; }
         }
 
         [Header("Riesgo en las oficinas del Decanato (P3)")]
@@ -76,7 +79,7 @@ namespace FICCT.Emergencia
         public List<FuegoProgramado> fuegosProgramados = new List<FuegoProgramado>
         {
             new FuegoProgramado("P3_Hall_Escalera", 20f, 45f, "¡El fuego llegó al P3!"),
-            new FuegoProgramado("P3_Oficina_Decano", 35f, 60f, "¡Fuego en la oficina del Decano (P3)!"),
+            new FuegoProgramado("P3_Oficina_Decano", 25f, 25f, "¡Fuego en la oficina del Decano (P3)!", 1.4f),
         };
         [Tooltip("Distancia mínima (m) de cualquier fuego a la ruta oficinas del P3 → escalera (recorte de un fuego grande: 1.3 m)")]
         [Min(0)] public float margenRutaOficinas = 2.4f;
@@ -98,6 +101,10 @@ namespace FICCT.Emergencia
         /// <summary>Rutas protegidas: del Decano y el personal de oficinas a la escalera (para las pruebas).</summary>
         public IReadOnlyList<Vector3[]> RutasOficinas => _rutasOficinas;
 
+        readonly Dictionary<string, MapaPaso> _pasos = new Dictionary<string, MapaPaso>(); // por piso
+        /// <summary>Fuegos que no se encendieron porque habrían encerrado a alguien (para las pruebas).</summary>
+        public int FuegosEvitados { get; private set; }
+
         GameManager _gm;
         SaludJugador _salud;
         Transform _jugador;
@@ -114,6 +121,12 @@ namespace FICCT.Emergencia
             var j = GameObject.FindGameObjectWithTag("Player");
             if (j != null) { _jugador = j.transform; _salud = j.GetComponent<SaludJugador>(); }
             if (_gm == null) { Debug.LogWarning("[GestorFuego] No hay GameManager.", this); return; }
+            foreach (var piso in pisosPropagacion)
+            {
+                var mapa = new MapaPaso(piso);
+                if (mapa.Valido) _pasos[piso] = mapa;
+                else Debug.LogWarning($"[GestorFuego] Sin mapa de paso para {piso}: no se comprobará si el fuego encierra a alguien.", this);
+            }
             _gm.OnEmergenciaIniciada += AlEmpezar;
             if (_gm.Estado == EstadoSimulacro.Emergencia) AlEmpezar();
         }
@@ -192,6 +205,21 @@ namespace FICCT.Emergencia
             }
         }
 
+        /// <summary>¿Un fuego aquí quedaría pegado a una persona, o dejaría sin salida a alguien o a algún puesto de su piso?</summary>
+        bool Encierra(Vector3 pos, string sala)
+        {
+            if (!_pasos.TryGetValue(EdificioFICCT.PisoDeSala(sala) ?? "", out var mapa)) return false;
+            var fuegos = Fuegos.Where(f => !f.Apagado).Select(f => f.transform.position).ToList();
+            var personas = PersonaNPC.Todas.Where(p => !p.Salio).Select(p => p.transform.position).ToList();
+            bool pegado = personas.Any(p => (p - pos).sqrMagnitude < MargenPersona * MargenPersona);
+            if (_jugador != null) personas.Add(_jugador.position);
+            if (!pegado && !mapa.Encierra(pos, fuegos, personas)) return false;
+            FuegosEvitados++;
+            return true;
+        }
+
+        const float MargenPersona = MapaPaso.RadioFuego + 0.4f; // 2.1 m
+
         bool EnRutaOficinas(Vector3 p) => _rutasOficinas.Any(r => DistanciaARuta(p, r) < margenRutaOficinas);
 
         IEnumerator EncenderProgramado(FuegoProgramado f)
@@ -208,11 +236,11 @@ namespace FICCT.Emergencia
                 var pos = EsCirculacion(f.sala) ? ContraLaPared(h.position) : h.position;
                 if (Fuegos.Any(o => !o.Apagado && (o.transform.position - pos).sqrMagnitude < separacionMinima * separacionMinima)) continue;
                 float dist = _rutasOficinas.Count == 0 ? margenRutaOficinas + 1f : _rutasOficinas.Min(r => DistanciaARuta(pos, r));
-                if (dist > lejos) { lejos = dist; mejor = pos; }
+                if (dist > lejos && !Encierra(pos, f.sala)) { lejos = dist; mejor = pos; }
             }
             if (mejor == null) { Debug.Log($"[GestorFuego] Fuego programado en {f.sala}: sin un punto seguro (o ya hay fuego ahí)."); yield break; }
             // No propaga: la propagación general sigue dependiendo del frente que baja del P4.
-            NuevoFuego(mejor.Value, f.sala, f.hastaGrande, false, true, -1f);
+            NuevoFuego(mejor.Value, f.sala, f.hastaGrande, false, true, -1f).factorHumo = f.factorHumo;
             Debug.Log($"[GestorFuego] Fuego en {f.sala} a {lejos:0.0} m de la ruta de las oficinas.");
             if (!string.IsNullOrEmpty(f.aviso)) _gm?.Avisar(f.aviso);
         }
@@ -259,8 +287,9 @@ namespace FICCT.Emergencia
         /// <summary>
         /// Elige al azar un Destino de la sala de origen cuyo fuego (ya crecido) no corte la salida de los demás puestos:
         /// entre las filas de mesas de un laboratorio, un fuego junto al pasillo de la fila dejaba encerrados a los del fondo.
+        /// Tampoco junto a quien esté ahora en la sala (quedaba atrapado entre el fuego y las mesas).
         /// </summary>
-        static Vector3 ElegirOrigen(Transform[] destinos)
+        Vector3 ElegirOrigen(Transform[] destinos)
         {
             const float radioCorte = 1.3f + 0.3f + 0.4f; // radio del recorte del fuego grande + agente + margen
             Vector3? meta = null;
@@ -286,6 +315,7 @@ namespace FICCT.Emergencia
             foreach (var c in puntos.OrderBy(_ => Random.value))
             {
                 int cortadas = rutas.Count(r => Vector3.Distance(r[0], c) > 0.5f && DistanciaARuta(c, r) < radioCorte);
+                if (Encierra(c, salaOrigen)) cortadas += 100; // solo si no hay otro sitio
                 if (cortadas < menos) { menos = cortadas; mejor = c; }
                 if (cortadas == 0) break;
             }
@@ -388,6 +418,7 @@ namespace FICCT.Emergencia
                 // Solo avanza desde un fuego activo que propaga y está cerca (en el frente).
                 if (!Fuegos.Any(f => !f.Apagado && f.propaga && Alcanza(f, c, factorPaso))) continue;
                 c.usado = true;
+                if (Encierra(c.pos, c.sala)) continue;
                 NuevoFuego(c.pos, c.sala, hastaGrande, true, true, c.dist);
                 FuegosPropagados++;
                 creados++;
